@@ -52,8 +52,6 @@ async def knowledge_qa(request: KnowledgeRequest):
             model_name=model_name,
             session_id=request.session_id,
             collection=request.collection or None,
-            force_multi_doc=request.force_multi_doc,
-            keyword_filter=request.keyword_filter or None,
             query_image_url=query_image_url,
             query_image_oss_key=query_image_oss_key,
         )
@@ -96,8 +94,6 @@ async def knowledge_qa_stream(request: KnowledgeRequest):
                 model_name=model_name,
                 session_id=request.session_id,
                 collection=request.collection or None,
-                force_multi_doc=request.force_multi_doc,
-                keyword_filter=request.keyword_filter or None,
                 query_image_url=query_image_url,
                 query_image_oss_key=query_image_oss_key,
             ):

@@ -4,11 +4,11 @@
 import logging
 from typing import Any, Dict, List
 
-from dashscope import Generation
 from langchain_core.messages import AIMessage
 
 from ..state import KnowledgeAgentState
 from app.core.config import settings
+from app.core.llm import get_chat_model
 
 logger = logging.getLogger(__name__)
 
@@ -18,9 +18,9 @@ def _value(chunk: Any, key: str, default=None):
 
 
 def _deduplicated_evidence(state: KnowledgeAgentState) -> List[Any]:
+    """按 chunk_id 对向量检索结果去重（缺失 id 时退回按内容去重）。"""
     evidence, seen = [], set()
-    vector_chunks = state.get("reranked_chunks") or state.get("merged_chunks") or []
-    for chunk in vector_chunks + (state.get("kg_graph_chunks") or []):
+    for chunk in state.get("reranked_chunks") or state.get("merged_chunks") or []:
         content = str(_value(chunk, "content", "") or "").strip()
         identity = str(_value(chunk, "chunk_id", None) or _value(chunk, "id", None) or content)
         if content and identity not in seen:
@@ -44,7 +44,7 @@ def check_retrieval_quality(state: KnowledgeAgentState) -> Dict[str, Any]:
     score = None
     if not evidence:
         passed = False
-        issues.append("未检索到可用证据（向量与图谱均为空）")
+        issues.append("未检索到可用证据（向量检索为空）")
     elif not getattr(config, "retrieval_quality_enabled", True):
         passed = True
     elif rerank_scores:
@@ -53,7 +53,7 @@ def check_retrieval_quality(state: KnowledgeAgentState) -> Dict[str, Any]:
         if not passed:
             issues.append(f"向量 rerank 相关性 {score:.3f} 低于阈值 {config.retrieval_quality_threshold:.3f}")
     else:
-        # RRF 与图谱结果没有统一的 0-1 相关度；存在证据即可生成，但不伪造分数。
+        # RRF 分数没有统一的 0-1 相关度；存在证据即可生成，但不伪造分数。
         passed = True
 
     reason = "; ".join(issues) or None
@@ -72,16 +72,13 @@ def rewrite_retrieval_query(state: KnowledgeAgentState) -> Dict[str, Any]:
     reason = state.get("retrieval_retry_reason") or "; ".join(state.get("retrieval_quality_issues") or [])
     fallback_query = f"{current} {original}" if current != original else f"{original} 相关事实 关键内容"
     try:
-        response = Generation.call(
-            api_key=settings.dashscope_api_key,
-            model=settings.llm_clean_model,
-            messages=[
-                {"role": "system", "content": "你是检索查询优化器。只输出一条更适合知识库召回的查询，不回答问题。"},
-                {"role": "user", "content": f"原问题：{original}\n当前查询：{current}\n失败原因：{reason}\n请扩展同义词并保留核心实体。"},
-            ],
-            result_format="message",
-        )
-        rewritten = response.output.choices[0].message.get("content", "").strip() if response.status_code == 200 else ""
+        response = get_chat_model(settings.llm_clean_model).invoke([
+            {"role": "system", "content": "你是检索查询优化器。只输出一条更适合知识库召回的查询，不回答问题。"},
+            {"role": "user", "content": f"原问题：{original}\n当前查询：{current}\n失败原因：{reason}\n请扩展同义词并保留核心实体。"},
+        ])
+        rewritten = (
+            response.content if isinstance(response.content, str) else str(response.content or "")
+        ).strip()
     except Exception as exc:
         logger.warning("二次检索查询改写失败，使用安全扩展: %s", exc)
         rewritten = ""
@@ -89,7 +86,7 @@ def rewrite_retrieval_query(state: KnowledgeAgentState) -> Dict[str, Any]:
     return {
         "search_query": rewritten,
         "retrieval_retry_count": state.get("retrieval_retry_count", 0) + 1,
-        "merged_chunks": [], "filtered_chunks": [], "reranked_chunks": [], "kg_graph_chunks": [],
+        "merged_chunks": [], "reranked_chunks": [],
         "retrieval_quality_passed": False,
         "retrieval_quality_score": None, "retrieval_quality_issues": [],
         "retrieval_retry_reason": None,

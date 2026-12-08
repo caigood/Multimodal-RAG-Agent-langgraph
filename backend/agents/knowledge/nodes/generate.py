@@ -1,30 +1,30 @@
 # -*- coding: utf-8 -*-
 """
 Node: Generate
-Generates answer based on retrieved context using DashScope Generation.call().
+Generates answer based on retrieved context using DashScope compatible-mode chat API.
 """
 
 import re
+import logging
 from dataclasses import replace
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 
-from dashscope import Generation
 from langchain_core.messages import AIMessage
 
 from ..state import KnowledgeAgentState
 from app.core.config import settings
+from app.core.llm import get_chat_model
 from app.core.prompts import (
     KNOWLEDGE_GENERATE_SYSTEM_GREETING,
     KNOWLEDGE_GENERATE_SYSTEM,
     KNOWLEDGE_GENERATE_SYSTEM_IMAGE,
     KNOWLEDGE_GENERATE_SYSTEM_MULTIMODAL,
-    KNOWLEDGE_GENERATE_SYSTEM_VECTOR_GRAPH,
-    KNOWLEDGE_GENERATE_SYSTEM_VECTOR_GRAPH_IMAGE,
-    KNOWLEDGE_GENERATE_SYSTEM_VECTOR_GRAPH_MULTIMODAL,
 )
 
+logger = logging.getLogger(__name__)
 
-def _chunk_to_source_block(chunk, index: int, graph_hint: Optional[str] = None) -> str:
+
+def _chunk_to_source_block(chunk, index: int) -> str:
     """将单个 chunk 转换为带索引的源文本块"""
     # 提取字段（兼容 dict 和 object 两种格式）
     if isinstance(chunk, dict):
@@ -43,15 +43,13 @@ def _chunk_to_source_block(chunk, index: int, graph_hint: Optional[str] = None) 
     if len(content) > max_len:
         content = content[:max_len] + "..."
 
-    hint_line = f"\n    <hint>关系类型: {graph_hint}</hint>" if graph_hint else ""
-
     return (
         f'  <source name="{title}">\n'
         f'    <chunk index="{index}">\n'
         f'      <id>{chunk_id}</id>\n'
         f"      <content>{content}</content>\n"
         f"    </chunk>\n"
-        f"  </source>{hint_line}"
+        f"  </source>"
     )
 
 
@@ -129,7 +127,7 @@ def build_sources_from_reranked(reranked_chunks: list) -> List[Dict[str, Any]]:
 
 def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[str, Any]:
     """
-    构建 LLM 请求上下文（不含实际调用）。供流式路径与 generate_answer 共用。
+    构建 LLM 请求上下文（不含实际调用），供 generate_answer 使用。
     返回 dict：messages, model_name, image_map, context_text, reranked_chunks,
     is_multimodal_kb, is_image_mode, query, rag_config
     """
@@ -146,7 +144,9 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
     is_multimodal_kb = getattr(rag_config, "kb_type", "standard") == "multimodal"
     query_image_url = getattr(rag_config, "query_image_url", None)
     if is_multimodal_kb:
-        model_name = "qwen3.5-plus"
+        if not settings.llm_vision_model:
+            raise RuntimeError("多模态知识库缺少生成模型：请在 backend/.env 中配置 LLM_VISION_MODEL")
+        model_name = settings.llm_vision_model
 
     image_map: dict = {}
 
@@ -160,9 +160,8 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
         except Exception:
             pass
 
-    # ── 两节上下文：向量检索切片 vs 图谱关联切片 ──────────────────────────────
+    # ── 向量切片（merged_chunks）：做去重，保留所有 unique chunk_id ─────────────
 
-    # 向量切片（merged_chunks）：做去重，保留所有 unique chunk_id
     seen_ids: set = set()
     unique_vector_chunks: list = []
     for c in reranked_chunks:
@@ -171,43 +170,15 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
             seen_ids.add(cid)
             unique_vector_chunks.append(c)
 
-    # 图谱切片（kg_graph_chunks）：去重补集（不在向量切片里的）
-    kg_chunks_raw: list = state.get("kg_graph_chunks") or []
-    graph_only_chunks: list = []
-    for c in kg_chunks_raw:
-        cid = c.get("chunk_id") or "" if isinstance(c, dict) else getattr(c, "chunk_id", "")
-        if cid and cid not in seen_ids:
-            seen_ids.add(cid)
-            graph_only_chunks.append(c)
-
     # ── 渲染向量上下文 ─────────────────────────────────────────────────────
-    vector_ctx_parts = []
-    for i, chunk in enumerate(unique_vector_chunks, 1):
-        vector_ctx_parts.append(_chunk_to_source_block(chunk, i - 1))
+    vector_ctx_parts = [_chunk_to_source_block(chunk, i - 1) for i, chunk in enumerate(unique_vector_chunks, 1)]
 
     if vector_ctx_parts:
         vector_ctx_parts.insert(0, "<knowledge_base>")
         vector_ctx_parts.append("</knowledge_base>")
     vector_context_text = "\n".join(vector_ctx_parts)
 
-    # ── 渲染图谱上下文 ─────────────────────────────────────────────────────
-    graph_ctx_parts = []
-    for i, chunk in enumerate(graph_only_chunks, 1):
-        # 图谱切片附带关系类型 hint
-        rels = chunk.get("relation_types", []) if isinstance(chunk, dict) else getattr(chunk, "relation_types", []) or []
-        hint = "; ".join(rels) if rels else ""
-        graph_ctx_parts.append(_chunk_to_source_block(chunk, i - 1, graph_hint=hint))
-
-    if graph_ctx_parts:
-        graph_ctx_parts.insert(0, "<knowledge_base>")
-        graph_ctx_parts.append("</knowledge_base>")
-    graph_context_text = "\n".join(graph_ctx_parts)
-
-    # 空图谱时用占位符（避免 prompt 模板里 {graph_context} 处空荡荡导致模型困惑）
-    if not graph_context_text.strip():
-        graph_context_text = "<knowledge_base>\n  <source name=\"（暂无图谱关联切片）\">\n    <chunk index=\"0\">\n      <content>（当前查询未在知识图谱中检索到相关切片）</content>\n    </chunk>\n  </source>\n</knowledge_base>"
-
-    # ── 收集图片占位符（两个来源都要） ────────────────────────────────────
+    # ── 收集图片占位符 ──────────────────────────────────────────────────────
     for chunk in unique_vector_chunks:
         phs = _collect_image_placeholders([chunk])
         for ph in phs:
@@ -218,7 +189,7 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
         try:
             from app.db import get_chunk_image_repository
             image_chunk_ids = []
-            for chunk in unique_vector_chunks + graph_only_chunks:
+            for chunk in unique_vector_chunks:
                 if isinstance(chunk, dict):
                     cid = chunk.get("chunk_id") or chunk.get("id")
                 else:
@@ -247,28 +218,12 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
 
     if is_greeting:
         system_prompt = KNOWLEDGE_GENERATE_SYSTEM_GREETING
-    elif graph_only_chunks:
-        # 有图谱补集：使用两节 prompt
-        if is_multimodal_kb:
-            system_prompt = KNOWLEDGE_GENERATE_SYSTEM_VECTOR_GRAPH_MULTIMODAL.format(
-                vector_context=vector_context_text, graph_context=graph_context_text
-            )
-        elif is_image_mode:
-            system_prompt = KNOWLEDGE_GENERATE_SYSTEM_VECTOR_GRAPH_IMAGE.format(
-                vector_context=vector_context_text, graph_context=graph_context_text
-            )
-        else:
-            system_prompt = KNOWLEDGE_GENERATE_SYSTEM_VECTOR_GRAPH.format(
-                vector_context=vector_context_text, graph_context=graph_context_text
-            )
+    elif is_multimodal_kb:
+        system_prompt = KNOWLEDGE_GENERATE_SYSTEM_MULTIMODAL.format(context=vector_context_text)
+    elif is_image_mode:
+        system_prompt = KNOWLEDGE_GENERATE_SYSTEM_IMAGE.format(context=vector_context_text)
     else:
-        # 无图谱补集：退回到纯向量模板
-        if is_multimodal_kb:
-            system_prompt = KNOWLEDGE_GENERATE_SYSTEM_MULTIMODAL.format(context=vector_context_text)
-        elif is_image_mode:
-            system_prompt = KNOWLEDGE_GENERATE_SYSTEM_IMAGE.format(context=vector_context_text)
-        else:
-            system_prompt = KNOWLEDGE_GENERATE_SYSTEM.format(context=vector_context_text)
+        system_prompt = KNOWLEDGE_GENERATE_SYSTEM.format(context=vector_context_text)
 
     messages = [{"role": "system", "content": system_prompt}]
 
@@ -285,8 +240,8 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
     else:
         messages.append({"role": "user", "content": f"用户问题：{query}"})
 
-    # 全部上下文切片（向量 + 图，去重）供 sources / confidence 计算
-    all_ctx_chunks = unique_vector_chunks + graph_only_chunks
+    # 全部上下文切片供 sources / confidence 计算
+    all_ctx_chunks = unique_vector_chunks
 
     return {
         "query": query,
@@ -340,7 +295,7 @@ def _finalize_generate_outputs(
 
 
 def generate_answer(state: KnowledgeAgentState, config=None) -> Dict[str, Any]:
-    """Generate answer based on retrieved context using DashScope Generation.call()."""
+    """Generate answer based on retrieved context using DashScope compatible-mode chat API."""
     ctx = prepare_generation_context(state, config)
     reranked_chunks = ctx["reranked_chunks"]
     rag_config = ctx["rag_config"]
@@ -352,11 +307,12 @@ def generate_answer(state: KnowledgeAgentState, config=None) -> Dict[str, Any]:
 
     api_key = settings.dashscope_api_key
 
-    print(f"\n[Generate] Generating answer with {len(reranked_chunks)} chunks")
+    logger.info(
+        "[Generate] model=%s, chunks=%d, multimodal=%s, has_image=%s",
+        model_name, len(reranked_chunks), is_multimodal_kb, bool(getattr(rag_config, 'query_image_url', None)),
+    )
 
     try:
-        print(f"[Generate] model={model_name}, multimodal={is_multimodal_kb}, has_image={bool(getattr(rag_config, 'query_image_url', None))}")
-
         if is_multimodal_kb:
             from dashscope import MultiModalConversation
             response = MultiModalConversation.call(
@@ -372,21 +328,8 @@ def generate_answer(state: KnowledgeAgentState, config=None) -> Dict[str, Any]:
             else:
                 answer = str(content) if content else ""
         else:
-            call_kwargs = dict(
-                api_key=api_key,
-                model=model_name,
-                messages=messages,
-                result_format="message",
-            )
-            response = Generation.call(**call_kwargs)
-            if response.status_code != 200:
-                raise RuntimeError(f"DashScope error {response.status_code}: {response.message}")
-            assistant_output = response.output.choices[0].message
-            answer = (
-                assistant_output.get("content", "")
-                if isinstance(assistant_output, dict)
-                else getattr(assistant_output, "content", "")
-            ) or ""
+            response = get_chat_model(model_name).invoke(messages)
+            answer = response.content if isinstance(response.content, str) else str(response.content or "")
 
         if is_image_mode or is_multimodal_kb:
             answer = _sanitize_image_placeholders(answer, image_map)
@@ -394,8 +337,7 @@ def generate_answer(state: KnowledgeAgentState, config=None) -> Dict[str, Any]:
         return _finalize_generate_outputs(state, answer, ctx, model_name)
 
     except Exception as e:
-        import traceback
-        print(f"[Generate] Error: {e}\n{traceback.format_exc()}")
+        logger.error("[Generate] 生成失败: %s", e, exc_info=True)
         message = state["config"].fallback_message
         return {
             "answer": message,

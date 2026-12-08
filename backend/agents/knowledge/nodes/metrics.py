@@ -1,34 +1,17 @@
 # -*- coding: utf-8 -*-
-"""
-Metrics Finalization
-Finalizes performance metrics
-"""
+"""Metrics Finalization：汇总耗时指标。"""
 
-from typing import Dict, Any
+import logging
 from dataclasses import replace
 from datetime import datetime
 
 from ..state import KnowledgeAgentState
 
+logger = logging.getLogger(__name__)
 
-def finalize_metrics(state: KnowledgeAgentState) -> Dict[str, Any]:
-    """
-    Finalize performance metrics
-    
-    Metrics Calculated:
-        - Total duration (milliseconds)
-        - Estimated cost (based on model and tokens)
-    
-    Args:
-        state: Current agent state
-        
-    Returns:
-        State update with finalized metrics
-    """
+
+def finalize_metrics(state: KnowledgeAgentState) -> dict:
     metrics = state["metrics"]
-    config = state["config"]
-
-    print("\n[Metrics] Finalizing metrics")
 
     try:
         end_time = datetime.now() if metrics.start_time else metrics.end_time
@@ -36,26 +19,17 @@ def finalize_metrics(state: KnowledgeAgentState) -> Dict[str, Any]:
             (end_time - metrics.start_time).total_seconds() * 1000
             if metrics.start_time else metrics.total_duration_ms
         )
-
-        # Estimate cost from SUPPORTED_MODELS config
-        from app.core.config import SUPPORTED_MODELS
-        model_info = SUPPORTED_MODELS.get(config.model, {})
-        cost_per_1k_tokens = model_info.get("cost_per_1k_tokens", 0.001)
         updated_metrics = replace(
             metrics,
             end_time=end_time,
             total_duration_ms=total_duration,
-            estimated_cost=(metrics.total_tokens / 1000) * cost_per_1k_tokens,
         )
-
-        print(f"[Metrics] Duration: {updated_metrics.total_duration_ms:.2f}ms")
-        print(f"[Metrics] Tokens: {updated_metrics.total_tokens}")
-        print(f"[Metrics] Cost: ${updated_metrics.estimated_cost:.4f}")
-
+        logger.info(
+            "[Metrics] 总耗时 %.0fms（检索 %.0fms）",
+            updated_metrics.total_duration_ms, updated_metrics.retrieval_duration_ms,
+        )
         return {"metrics": updated_metrics}
-    
+
     except Exception as e:
-        print(f"[Metrics] Error: {str(e)}")
-        return {
-            "all_errors": [f"Metrics finalization failed: {str(e)}"]
-        }
+        logger.error("[Metrics] 汇总失败: %s", e, exc_info=True)
+        return {"all_errors": [f"Metrics finalization failed: {e}"]}

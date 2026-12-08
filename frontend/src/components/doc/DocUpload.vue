@@ -10,21 +10,15 @@
 
         <el-form label-width="100px" style="margin-bottom:16px">
           <el-form-item label="切分参数">
-            <el-row :gutter="16">
+            <el-row :gutter="16" style="width:100%">
               <el-col :span="7">
                 <el-input-number v-model="config.chunkSize" :min="100" :max="2048" :step="100" style="width:100%" />
-                <div class="tip">块大小（默认{{ imageMode ? 500 : 800 }}）</div>
+                <div class="tip">块大小（默认 500）</div>
               </el-col>
               <el-col :span="7">
                 <el-input-number v-model="config.chunkOverlap" :min="0" :max="config.chunkSize" :step="10" style="width:100%" />
-                <div class="tip">重叠（默认{{ imageMode ? 50 : 100 }}）</div>
+                <div class="tip">重叠（默认 50）</div>
               </el-col>
-              <template v-if="imageMode">
-                <el-col :span="5">
-                  <el-input-number v-model="config.imageDpi" :min="72" :max="300" :step="50" style="width:100%" />
-                  <div class="tip">图片 DPI</div>
-                </el-col>
-              </template>
             </el-row>
           </el-form-item>
         </el-form>
@@ -78,14 +72,6 @@
             </div>
           </template>
         </el-upload>
-
-        <!-- 同步到知识图谱开关 -->
-        <div style="margin-top:12px;display:flex;align-items:center;gap:8px">
-          <el-switch v-model="syncGraph" active-text="同步到知识图谱" inactive-text="不同步" />
-          <el-tooltip content="开启后，向量化完成时自动将切片同步到知识图谱，生成 chunks 关系三元组" placement="top">
-            <el-icon style="color:#909399;cursor:pointer"><QuestionFilled /></el-icon>
-          </el-tooltip>
-        </div>
       </el-card>
     </el-tab-pane>
 
@@ -139,29 +125,17 @@
 
           <el-divider content-position="left">切分参数</el-divider>
 
-          <el-form-item label="块大小">
+          <el-form-item label="块大小" required>
             <el-input-number v-model="catConfig.chunkSize" :min="100" :max="2048" :step="100" style="width:160px" />
-            <span class="tip" style="margin-left:8px">最大 2048，默认 800</span>
+            <span class="tip" style="margin-left:8px">最大 2048，默认 500</span>
           </el-form-item>
-          <el-form-item label="重叠大小">
+          <el-form-item label="重叠大小" required>
             <el-input-number v-model="catConfig.chunkOverlap" :min="0" :max="catConfig.chunkSize" :step="10" style="width:160px" />
-            <span class="tip" style="margin-left:8px">不超过块大小，默认 100</span>
+            <span class="tip" style="margin-left:8px">不超过块大小，默认 50</span>
           </el-form-item>
-
-          <!-- 图文模式专属参数 -->
-          <template v-if="imageMode">
-            <el-form-item label="图片 DPI">
-              <el-input-number v-model="catConfig.imageDpi" :min="72" :max="300" :step="50" style="width:160px" />
-              <span class="tip" style="margin-left:8px">截图分辨率，默认 150</span>
-            </el-form-item>
-            <el-form-item label="同步到图谱">
-              <el-switch v-model="syncGraphCat" />
-              <span class="tip" style="margin-left:8px">向量化完成后自动同步到知识图谱</span>
-            </el-form-item>
-          </template>
 
           <!-- 普通模式专属参数 -->
-          <template v-else>
+          <template v-if="!imageMode">
             <el-form-item label="Excel 每片行数">
               <el-input-number v-model="catConfig.excelRowsPerChunk" :min="1" :max="5000" :step="10" style="width:160px" />
               <span class="tip" style="margin-left:8px">Excel 文件每个切片的数据行数，默认 50</span>
@@ -169,10 +143,6 @@
             <el-form-item label="Metadata">
               <el-tag type="info" size="small">自动注入</el-tag>
               <span class="tip" style="margin-left:8px">根据知识库配置自动提取文件名前缀等字段</span>
-            </el-form-item>
-            <el-form-item label="同步到图谱">
-              <el-switch v-model="syncGraphCat" />
-              <span class="tip" style="margin-left:8px">向量化完成后自动同步到知识图谱</span>
             </el-form-item>
           </template>
         </el-form>
@@ -227,7 +197,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { UploadFilled, QuestionFilled } from '@element-plus/icons-vue'
+import { UploadFilled } from '@element-plus/icons-vue'
 import { API_BASE } from '@/services/api'
 import { docApi } from '@/services/docApi'
 import ExcelCategoryUpload from './ExcelCategoryUpload.vue'
@@ -248,14 +218,26 @@ const collectionsLoading = ref(false)
 const selectedCollection = ref('')
 const chunking = ref(false)
 const chunkResult = ref(null)
-// 同步到知识图谱
-const syncGraph = ref(false)
-const syncGraphCat = ref(false)
+
+const validateChunkConfig = (cfg) => {
+  if (cfg.chunkSize == null || cfg.chunkSize <= 0) {
+    ElMessage.warning('请填写有效的切片大小')
+    return false
+  }
+  if (cfg.chunkOverlap == null || cfg.chunkOverlap < 0) {
+    ElMessage.warning('请填写有效的切片重叠')
+    return false
+  }
+  if (cfg.chunkOverlap >= cfg.chunkSize) {
+    ElMessage.warning('切片重叠必须小于切片大小')
+    return false
+  }
+  return true
+}
 
 const config = ref({
-  chunkSize: 800,
-  chunkOverlap: 100,
-  imageDpi: 150,
+  chunkSize: 500,
+  chunkOverlap: 50,
 })
 
 // 图文模式上传状态
@@ -269,14 +251,13 @@ const onImageModeFileChange = (file) => {
 
 const submitImageUpload = async () => {
   if (!imageSelectedFile.value) return
+  if (!validateChunkConfig(config.value)) return
   imageUploading.value = true
   try {
     const fd = new FormData()
     fd.append('file', imageSelectedFile.value)
     fd.append('chunk_size', config.value.chunkSize)
     fd.append('chunk_overlap', config.value.chunkOverlap)
-    fd.append('image_dpi', config.value.imageDpi)
-    fd.append('sync_graph', syncGraph.value)
     if (props.collection) fd.append('kb_name', props.collection)
     const res = await docApi.uploadDocument(fd)
     if (res.data.success) {
@@ -294,9 +275,8 @@ const submitImageUpload = async () => {
 }
 
 const catConfig = ref({
-  chunkSize: 800,
-  chunkOverlap: 100,
-  imageDpi: 150,
+  chunkSize: 500,
+  chunkOverlap: 50,
   excelRowsPerChunk: 50,
 })
 
@@ -305,7 +285,6 @@ const uploadUrl = computed(() => `${API_BASE}/documents/upload`)
 const uploadData = computed(() => ({
   chunk_size: config.value.chunkSize,
   chunk_overlap: config.value.chunkOverlap,
-  sync_graph: syncGraph.value,
   ...(props.collection && { kb_name: props.collection }),
 }))
 
@@ -336,6 +315,7 @@ const loadCollections = async () => {
 }
 
 const beforeUpload = (file) => {
+  if (!validateChunkConfig(config.value)) return false
   const allowed = ['.pdf', '.doc', '.docx', '.txt', '.md', '.ppt', '.pptx', '.xlsx', '.xls']
   const ext = '.' + file.name.split('.').pop().toLowerCase()
   if (!allowed.includes(ext)) {
@@ -367,6 +347,7 @@ const startChunking = async () => {
   if (!selectedCategoryId.value) return
   const col = props.collection || selectedCollection.value
   if (!col) return
+  if (!validateChunkConfig(catConfig.value)) return
   chunking.value = true
   chunkResult.value = null
   try {
@@ -374,8 +355,6 @@ const startChunking = async () => {
       kb_name: col,
       chunk_size: catConfig.value.chunkSize,
       chunk_overlap: catConfig.value.chunkOverlap,
-      image_dpi: catConfig.value.imageDpi,
-      sync_graph: syncGraphCat.value,
       excel_rows_per_chunk: catConfig.value.excelRowsPerChunk,
     })
     chunkResult.value = res.data.data

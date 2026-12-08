@@ -55,12 +55,6 @@ class CategoryFileRepository(BaseRepository):
     def delete(self, file_id: str):
         self._execute_sql("DELETE FROM knowledge_category_file WHERE id = %s", (file_id,))
 
-    def delete_by_category_and_filename(self, category_id: str, file_name: str):
-        self._execute_sql(
-            "DELETE FROM knowledge_category_file WHERE category_id = %s AND file_name = %s",
-            (category_id, file_name),
-        )
-
     @staticmethod
     def _normalize(row: Dict[str, Any]) -> Dict[str, Any]:
         return {

@@ -10,7 +10,7 @@ import logging
 from contextlib import suppress
 from typing import Optional, AsyncIterator, Dict, Any
 
-from app.core.config import SUPPORTED_MODELS
+from app.core.config import SUPPORTED_MODELS, settings, get_kb_embedding_model
 from app.core.exceptions import ValidationError, ExternalServiceError
 
 logger = logging.getLogger(__name__)
@@ -93,6 +93,29 @@ async def _persist_conversation_messages(
         logger.warning(f"消息持久化失败（不影响回答）: {e}")
 
 
+_EMBEDDING_MODEL_WARNED: set = set()
+
+
+def _warn_embedding_model_mismatch(kb: Optional[dict]) -> None:
+    """知识库记录的模型与当前 env 中对应类型的模型不一致时，只提示一次，避免日志刷屏。"""
+    if not kb:
+        return
+    kb_type = kb.get("kb_type", "standard")
+    expected_model = get_kb_embedding_model(kb_type)
+    kb_model = kb.get("embedding_model")
+    if not kb_model or kb_model == expected_model:
+        return
+    kb_name = kb.get("name") or ""
+    if kb_name in _EMBEDDING_MODEL_WARNED:
+        return
+    _EMBEDDING_MODEL_WARNED.add(kb_name)
+    logger.warning(
+        "知识库 %s 的 embedding_model=%s 与当前 %s 向量模型=%s 不一致，"
+        "请重新向量化该知识库后再检索",
+        kb_name, kb_model, "多模态" if kb_type == "multimodal" else "文本", expected_model,
+    )
+
+
 async def _load_kb_retrieval(collection: Optional[str]):
     """在线程中读取知识库 retrieval_config；失败时沿用默认值。"""
     if not collection:
@@ -101,6 +124,7 @@ async def _load_kb_retrieval(collection: Optional[str]):
     def _load():
         from app.db import get_kb_repository
         kb = get_kb_repository().get_by_name(collection)
+        _warn_embedding_model_mismatch(kb)
         rc = dict(kb.get("retrieval_config") or {}) if kb else {}
         retries = rc.get("max_retrieval_retries")
         if retries is not None:
@@ -118,22 +142,23 @@ async def _load_kb_retrieval(collection: Optional[str]):
 
 
 def _build_rag_config(RAGConfig, model_name: str, collection: Optional[str], kb: Optional[dict], rc: dict,
-                      force_multi_doc: Optional[bool], keyword_filter: Optional[str], query_image_url: Optional[str]):
+                      query_image_url: Optional[str]):
     """合并 RAG 默认值、知识库检索配置与本次请求覆盖项，构造流式/非流式共用配置。"""
     defaults = RAGConfig()
     configurable = (
         "rrf_k", "multi_doc_top_k", "multi_doc_group_size", "strict_group_size",
         "single_doc_top_k", "llm_context_top_k", "memory_turns", "image_vector_dim",
-        "kg_enabled", "kg_graph_id", "kg_top_k", "kg_timeout_seconds", "rerank_enabled",
+        "rerank_enabled",
         "single_doc_rerank_top_k", "multi_doc_rerank_top_k",
         "retrieval_quality_enabled", "retrieval_quality_threshold",
         "max_retrieval_retries", "fallback_message",
     )
     values = {name: rc.get(name, getattr(defaults, name)) for name in configurable}
     return RAGConfig(
-        model=model_name, retrieval_strategy="hybrid", collection=collection or None,
+        model=model_name, collection=collection or None,
+        vector_dim=kb.get("vector_dim") if kb else None,
         kb_type=kb.get("kb_type", "standard") if kb else "standard", query_image_url=query_image_url,
-        force_multi_doc=force_multi_doc, keyword_filter=keyword_filter, **values,
+        **values,
     )
 
 
@@ -142,8 +167,6 @@ async def invoke_knowledge_qa(
     model_name: str,
     session_id: str,
     collection: Optional[str] = None,
-    force_multi_doc: Optional[bool] = None,
-    keyword_filter: Optional[str] = None,
     query_image_url: Optional[str] = None,
     query_image_oss_key: Optional[str] = None,
 ) -> dict:
@@ -164,7 +187,7 @@ async def invoke_knowledge_qa(
     initial_state = create_initial_state(
         query=query,
         config=_build_rag_config(
-            RAGConfig, model_name, collection, kb, rc, force_multi_doc, keyword_filter, query_image_url
+            RAGConfig, model_name, collection, kb, rc, query_image_url
         ),
     )
 
@@ -196,7 +219,6 @@ async def invoke_knowledge_qa(
             "chunks_retrieved": metrics.total_chunks_retrieved if hasattr(metrics, "total_chunks_retrieved") else 0,
             "chunks_used": metrics.chunks_after_rerank if hasattr(metrics, "chunks_after_rerank") else 0,
         },
-        "conversation_turns": 1,
     }
 
     return_data = {
@@ -233,7 +255,6 @@ def _thoughts_from_state_values(vals: Dict[str, Any]) -> Dict[str, Any]:
             "chunks_retrieved": metrics.total_chunks_retrieved if hasattr(metrics, "total_chunks_retrieved") else 0,
             "chunks_used": metrics.chunks_after_rerank if hasattr(metrics, "chunks_after_rerank") else 0,
         },
-        "conversation_turns": 1,
     }
 
 
@@ -242,8 +263,6 @@ async def stream_knowledge_qa_sse(
     model_name: str,
     session_id: str,
     collection: Optional[str] = None,
-    force_multi_doc: Optional[bool] = None,
-    keyword_filter: Optional[str] = None,
     query_image_url: Optional[str] = None,
     query_image_oss_key: Optional[str] = None,
 ) -> AsyncIterator[str]:
@@ -261,7 +280,7 @@ async def stream_knowledge_qa_sse(
     initial_state = create_initial_state(
         query=query,
         config=_build_rag_config(
-            RAGConfig, model_name, collection, kb, rc, force_multi_doc, keyword_filter, query_image_url
+            RAGConfig, model_name, collection, kb, rc, query_image_url
         ),
     )
 

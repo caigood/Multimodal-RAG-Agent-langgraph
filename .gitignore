@@ -13,6 +13,9 @@ venv/
 backend/.env
 .env
 
+# ── 本地工作区 / 备份（可能包含 .env、日志和历史文件）────────────────────────
+.workbuddy/
+
 # ── LangGraph 运行时数据 ──────────────────────────────────────────────────────
 backend/.langgraph_api/
 backend/.langgraph/

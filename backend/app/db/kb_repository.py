@@ -6,6 +6,7 @@
 import logging
 from typing import Any, Dict, List, Optional
 from app.db.base_repository import BaseRepository
+from app.core.config import get_kb_embedding_model
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ class KbRepository(BaseRepository):
         description: Optional[str] = None,
         image_mode: bool = False,
         kb_type: str = "standard",
-        embedding_model: str = "text-embedding-v3",
+        embedding_model: Optional[str] = None,
         vector_dim: int = 1536,
         metadata_fields: Optional[list] = None,
         retrieval_config: Optional[dict] = None,
@@ -32,7 +33,7 @@ class KbRepository(BaseRepository):
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING *
             """,
-            (name, display_name or name, description, image_mode, kb_type, embedding_model, vector_dim,
+            (name, display_name or name, description, image_mode, kb_type, embedding_model or get_kb_embedding_model(kb_type), vector_dim,
              json.dumps(metadata_fields or []), json.dumps(retrieval_config or {})),
         )
         return self._normalize(rows[0]) if rows else {}
@@ -112,7 +113,7 @@ class KbRepository(BaseRepository):
             "description": row.get("description"),
             "image_mode": bool(row.get("image_mode", False)),
             "kb_type": row.get("kb_type", "standard"),
-            "embedding_model": row.get("embedding_model", "text-embedding-v3"),
+            "embedding_model": row.get("embedding_model") or get_kb_embedding_model(row.get("kb_type", "standard")),
             "vector_dim": row.get("vector_dim", 1536),
             "metadata_fields": mf or [],
             "retrieval_config": rc or {},

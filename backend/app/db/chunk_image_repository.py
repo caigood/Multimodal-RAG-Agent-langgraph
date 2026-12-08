@@ -103,9 +103,6 @@ class ChunkImageRepository(BaseRepository):
     def delete(self, record_id: str):
         self._execute_sql("DELETE FROM knowledge_chunk_image WHERE id = %s", (record_id,))
 
-    def delete_by_chunk(self, chunk_id: str):
-        self._execute_sql("DELETE FROM knowledge_chunk_image WHERE chunk_id = %s", (chunk_id,))
-
     def delete_by_job(self, job_id: str):
         self._execute_sql(
             """

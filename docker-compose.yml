@@ -99,30 +99,6 @@ services:
     networks:
       - kb-net
 
-  # ── Neo4j 知识图谱 ────────────────────────────────────────────────────────
-  neo4j:
-    image: neo4j:5.26-community
-    container_name: kb-neo4j
-    environment:
-      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-neo4j_password}
-      NEO4J_server_memory_heap_initial__size: 512m
-      NEO4J_server_memory_heap_max__size: 1G
-      NEO4J_server_memory_pagecache_size: 512m
-    ports:
-      - "7474:7474"
-      - "7687:7687"
-    volumes:
-      - ./volumes/neo4j/data:/data
-      - ./volumes/neo4j/logs:/logs
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 60s
-    networks:
-      - kb-net
-
   # ── Milvus GUI: Attu ──────────────────────────────────────────────────────
   attu:
     image: zilliz/attu:latest

@@ -17,21 +17,21 @@ class RetrievalService:
         top_k: int = 10,
         filter_expr: Optional[str] = None,
         collection: Optional[str] = None,
-        keyword_filter: Optional[str] = None,
         rrf_k: int = 60,
+        query_dimension: Optional[int] = None,
     ) -> List[dict]:
         """TEXT_MATCH 倒排索引预过滤 + Dense + BM25 双路混合检索。"""
         if not collection:
             logger.warning("[Retrieval] collection 未指定，跳过检索")
             return []
-        kw = keyword_filter or query
         return get_milvus_service().hybrid_search(
             collection_name=collection,
             query=query,
             top_k=top_k,
             filter_expr=filter_expr,
-            keyword_filter=kw,
+            keyword_filter=query,
             rrf_k=rrf_k,
+            query_dimension=query_dimension,
         )
 
     def hybrid_search(
@@ -44,6 +44,7 @@ class RetrievalService:
         group_size: int = 1,
         strict_group_size: bool = False,
         rrf_k: int = 60,
+        query_dimension: Optional[int] = None,
     ) -> List[dict]:
         """纯双路混合检索，支持分组搜索"""
         if not collection:
@@ -58,6 +59,7 @@ class RetrievalService:
             group_size=group_size,
             strict_group_size=strict_group_size,
             rrf_k=rrf_k,
+            query_dimension=query_dimension,
         )
 
 

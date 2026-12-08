@@ -20,10 +20,8 @@ async def upload_document(
     kb_name: str = Form(...),
     chunk_size: int = Form(500),
     chunk_overlap: int = Form(50),
-    image_dpi: int = Form(150),
-    sync_graph: bool = Form(False, description="是否同步到知识图谱"),
 ):
-    """单文件上传到知识库，后台异步切分+向量化，可选同步到知识图谱"""
+    """单文件上传到知识库，后台异步切分+向量化"""
     result = await document_service.upload_document(
         file_name=file.filename,
         file_content=await file.read(),
@@ -31,8 +29,6 @@ async def upload_document(
         background_tasks=background_tasks,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
-        image_dpi=image_dpi,
-        sync_graph=sync_graph,
     )
     return JSONResponse(content={
         "success": True,
@@ -122,8 +118,6 @@ async def start_chunking(
     kb_name: str = Query(..., description="目标知识库名称"),
     chunk_size: int = Query(500),
     chunk_overlap: int = Query(50),
-    image_dpi: int = Query(150),
-    sync_graph: bool = Query(False, description="是否同步到知识图谱"),
     excel_rows_per_chunk: int = Query(50, description="Excel 每个切片的数据行数"),
 ):
     """将类目下所有文件提交到知识库切分流水线"""
@@ -133,8 +127,6 @@ async def start_chunking(
         background_tasks=background_tasks,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
-        image_dpi=image_dpi,
-        sync_graph=sync_graph,
         excel_rows_per_chunk=excel_rows_per_chunk,
     )
     return JSONResponse(content={

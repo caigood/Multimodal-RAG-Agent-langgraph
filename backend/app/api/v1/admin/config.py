@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from app.core.config import settings
+from app.core.config import settings, get_embedding_dimensions
 from app.services.milvus_service import get_milvus_service
 
 router = APIRouter(prefix="/config", tags=["admin-config"])
@@ -32,8 +32,14 @@ async def get_config():
                 "db": settings.pg_db,
             },
             "embedding": {
-                "model": settings.embedding_model,
-                "dimension": settings.embedding_dimension,
+                "text": {
+                    "model": settings.embedding_model,
+                    "supported_dimensions": get_embedding_dimensions(settings.embedding_model),
+                },
+                "multimodal": {
+                    "model": settings.multimodal_embedding_model,
+                    "supported_dimensions": get_embedding_dimensions(settings.multimodal_embedding_model),
+                },
             },
         },
     })

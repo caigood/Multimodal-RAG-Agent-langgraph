@@ -44,7 +44,7 @@ class MilvusService:
         image_mode: bool = False,
         metadata_fields: Optional[List[Dict[str, Any]]] = None,
         kb_type: str = "standard",
-        image_vector_dim: int = 1024,
+        image_vector_dim: int = 1536,
     ) -> None:
         """幂等建 collection。
         kb_type="multimodal" 时额外加 image_dense 字段（nullable FLOAT_VECTOR）。
@@ -141,98 +141,6 @@ class MilvusService:
     def has_collection(self, collection_name: str) -> bool:
         return self.client.has_collection(collection_name)
 
-    # ── 数据写入 ──────────────────────────────────────────────────────────────
-
-    def upsert_chunks(
-        self,
-        collection_name: str,
-        chunks: List[Dict[str, Any]],
-        vector_dim: Optional[int] = None,
-        embedding_model: Optional[str] = None,
-        metadata_fields: Optional[List[Dict[str, Any]]] = None,
-    ) -> Dict[str, Any]:
-        """
-        批量 upsert 切片到 Milvus。
-        metadata_fields: kb 的元数据字段配置，fulltext=True 的字段值会拼接到 content 前面参与 BM25 和 dense 检索。
-        
-        优化：向量化前剥离图片占位符（<<IMAGE:xxx>>），避免污染向量和 BM25。
-        """
-        if not chunks:
-            return {"upsert_count": 0}
-
-        # 找出需要拼接到 content 的 fulltext 字段
-        fulltext_keys = [
-            mf["key"] for mf in (metadata_fields or [])
-            if mf.get("fulltext") and mf.get("key")
-        ]
-
-        embedding_svc = get_embedding_service()
-        # 临时切换模型（如果 kb 指定了不同模型）
-        original_model = embedding_svc.model
-        if embedding_model and embedding_model != original_model:
-            embedding_svc.model = embedding_model
-
-        try:
-            texts = []
-            for c in chunks:
-                content = c["content"]
-                # 剥离图片占位符（向量化和 BM25 不感知占位符）
-                clean_content = _IMAGE_PH_RE.sub('', content).strip()
-                
-                # fulltext 前缀拼接在 clean_content 上
-                if fulltext_keys:
-                    meta = c.get("metadata") or {}
-                    prefix_parts = [
-                        f"{k}：{meta[k]}" for k in fulltext_keys
-                        if meta.get(k)
-                    ]
-                    if prefix_parts:
-                        indexed_content = "\n".join(prefix_parts) + "\n\n" + clean_content
-                    else:
-                        indexed_content = clean_content
-                else:
-                    indexed_content = clean_content
-                texts.append(indexed_content)
-            vectors = embedding_svc.embed_texts(texts, dimension=vector_dim)
-        finally:
-            embedding_svc.model = original_model  # 还原
-
-        if len(vectors) != len(chunks):
-            raise RuntimeError(f"Embedding 数量不匹配: {len(vectors)} vs {len(chunks)}")
-
-        # 校验维度
-        if vectors and vector_dim and len(vectors[0]) != vector_dim:
-            raise RuntimeError(
-                f"向量维度不匹配：collection 期望 {vector_dim} 维，"
-                f"embedding 实际返回 {len(vectors[0])} 维。"
-                f"请检查知识库的 embedding 模型和维度配置。"
-            )
-
-        data = []
-        for chunk, vec, indexed_content in zip(chunks, vectors, texts):
-            row: Dict[str, Any] = {
-                "chunk_id":    chunk["chunk_id"],
-                "job_id":      chunk.get("job_id", ""),
-                "file_name":   chunk.get("file_name", ""),
-                "chunk_index": int(chunk.get("chunk_index", 0)),
-                "content":     indexed_content,  # fulltext前缀 + clean纯文本（不含占位符），BM25 和 dense 都基于此
-                "dense":       vec,
-            }
-            for k, v in (chunk.get("metadata") or {}).items():
-                if k not in row:
-                    row[k] = v
-            data.append(row)
-
-        batch_size = 200
-        total = 0
-        for i in range(0, len(data), batch_size):
-            batch = data[i: i + batch_size]
-            res = self.client.upsert(collection_name=collection_name, data=batch)
-            total += res.get("upsert_count", len(batch))
-
-        logger.info(f"[Milvus] upsert {total} 条到 {collection_name}")
-        return {"upsert_count": total}
-
     # ── 删除 ──────────────────────────────────────────────────────────────────
 
     def delete_by_job(self, collection_name: str, job_id: str) -> None:
@@ -254,15 +162,6 @@ class MilvusService:
         )
         logger.info(f"[Milvus] 删除 file_name={file_name} from {collection_name}")
 
-    def delete_by_chunk_ids(self, collection_name: str, chunk_ids: List[str]) -> None:
-        if not chunk_ids or not self.client.has_collection(collection_name):
-            return
-        ids_str = ", ".join(f'"{cid}"' for cid in chunk_ids)
-        self.client.delete(
-            collection_name=collection_name,
-            filter=f"chunk_id in [{ids_str}]",
-        )
-
     # ── 检索 ──────────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -272,6 +171,18 @@ class MilvusService:
         if base_filter:
             return f"({base_filter}) and {text_match}"
         return text_match
+
+    def _get_dense_dim(self, collection_name: str, field_name: str = "dense") -> Optional[int]:
+        """从 Milvus collection schema 读取向量字段维度。"""
+        try:
+            desc = self.client.describe_collection(collection_name)
+            for field in desc.get("fields", []):
+                if field.get("name") == field_name:
+                    dim = (field.get("params") or {}).get("dim")
+                    return int(dim) if dim is not None else None
+        except Exception as e:
+            logger.warning(f"[Milvus] 读取 collection 维度失败: {collection_name}, {e}")
+        return None
 
     def hybrid_search(
         self,
@@ -285,13 +196,15 @@ class MilvusService:
         group_size: int = 1,
         strict_group_size: bool = False,
         query_image_vector: Optional[List[float]] = None,
-        query_text_vector: Optional[List[float]] = None,  # 多模态：外部传入文字向量（qwen3-vl-embedding）
+        query_text_vector: Optional[List[float]] = None,  # 多模态：外部传入文字向量
+        query_dimension: Optional[int] = None,            # 标准库：知识库创建时选择的向量维度
     ) -> List[Dict[str, Any]]:
         """Dense + BM25 双路混合检索。
         keyword_filter: 若传入，先用 TEXT_MATCH 倒排索引预过滤候选集，再做双路 ANN。
         group_by_field: 分组字段（如 'file_name'），用于多文档场景保证结果多样性。
         group_size: 每组返回的 chunk 数量，默认 1。
         strict_group_size: 是否严格按 group_size 返回，默认 False。
+        query_dimension: 标准库查询向量维度；未传入时尝试从 collection schema 读取。
         """
         if not self.client.has_collection(collection_name):
             logger.warning(f"[Milvus] collection 不存在: {collection_name}")
@@ -303,8 +216,17 @@ class MilvusService:
         else:
             final_filter = filter_expr
 
-        # 文字向量：多模态时用外部传入的（qwen3-vl-embedding），否则用默认 embedding service
-        query_vector = query_text_vector if query_text_vector else get_embedding_service().embed_query(query)
+        # 文字向量：多模态时用外部传入的；标准库按知识库维度生成。
+        if query_text_vector:
+            query_vector = query_text_vector
+        else:
+            dimension = query_dimension or self._get_dense_dim(collection_name)
+            if not dimension:
+                raise ValueError(
+                    f"无法确定 collection '{collection_name}' 的向量维度，"
+                    "请传入 query_dimension 或检查 collection schema"
+                )
+            query_vector = get_embedding_service().embed_query(query, dimension=dimension)
 
         dense_kwargs: Dict[str, Any] = {
             "data": [query_vector],
@@ -396,44 +318,6 @@ class MilvusService:
 
         mode = f"keyword_filter+hybrid" if keyword_filter else "hybrid"
         logger.info(f"[Milvus] {mode} 返回 {len(hits)} 条 (collection={collection_name})")
-        return hits
-
-    def vector_search(
-        self,
-        collection_name: str,
-        query: str,
-        top_k: int = 10,
-        filter_expr: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        """纯 dense 向量检索（备用）"""
-        if not self.client.has_collection(collection_name):
-            return []
-
-        query_vector = get_embedding_service().embed_query(query)
-        search_kwargs: Dict[str, Any] = {
-            "collection_name": collection_name,
-            "data": [query_vector],
-            "anns_field": "dense",
-            "search_params": {"metric_type": "IP", "params": {"ef": 100}},
-            "limit": top_k,
-            "output_fields": ["chunk_id", "job_id", "file_name", "chunk_index", "content"],
-        }
-        if filter_expr:
-            search_kwargs["filter"] = filter_expr
-
-        results = self.client.search(**search_kwargs)
-        hits = []
-        for hit in (results[0] if results else []):
-            entity = hit.get("entity", {})
-            hits.append({
-                "chunk_id":    entity.get("chunk_id") or hit.get("id"),
-                "job_id":      entity.get("job_id", ""),
-                "file_name":   entity.get("file_name", ""),
-                "chunk_index": entity.get("chunk_index", 0),
-                "content":     entity.get("content", ""),
-                "score":       hit.get("distance", 0.0),
-                "metadata":    {},
-            })
         return hits
 
 

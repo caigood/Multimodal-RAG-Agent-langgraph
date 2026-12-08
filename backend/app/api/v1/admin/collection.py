@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.db import get_kb_repository
 from app.services.milvus_service import get_milvus_service
+from app.core.config import get_kb_embedding_model
 from app.core.exceptions import NotFoundError, ConflictError
 
 router = APIRouter(prefix="/collections", tags=["admin-collections"])
@@ -27,17 +28,13 @@ class RetrievalConfig(BaseModel):
     strict_group_size: bool = False
     single_doc_top_k: int = 20
     llm_context_top_k: int = 10
-    image_vector_dim: int = 1024
+    image_vector_dim: int = 1536
     # Rerank 配置
     rerank_enabled: bool = False
     single_doc_rerank_top_k: int = 5
     multi_doc_rerank_top_k: int = 10
-    # 会话与知识图谱
+    # 会话
     memory_turns: int = 2
-    kg_enabled: bool = True
-    kg_graph_id: Optional[str] = None
-    kg_top_k: int = 5
-    kg_timeout_seconds: float = 2.0
     # 检索质量门控
     retrieval_quality_enabled: bool = True
     retrieval_quality_threshold: float = 0.35
@@ -57,10 +54,6 @@ class RetrievalConfigPatch(BaseModel):
     single_doc_rerank_top_k: Optional[int] = None
     multi_doc_rerank_top_k: Optional[int] = None
     memory_turns: Optional[int] = None
-    kg_enabled: Optional[bool] = None
-    kg_graph_id: Optional[str] = None
-    kg_top_k: Optional[int] = None
-    kg_timeout_seconds: Optional[float] = None
     retrieval_quality_enabled: Optional[bool] = None
     retrieval_quality_threshold: Optional[float] = None
     max_retrieval_retries: Optional[int] = Field(default=None, ge=0, le=2)
@@ -74,7 +67,8 @@ class CreateKbRequest(BaseModel):
     # image_mode 控制文档图片解析/展示；kb_type 控制检索与 Milvus Schema。
     image_mode: bool = False
     kb_type: str = "standard"               # standard 可图文展示；multimodal 使用图文向量检索
-    embedding_model: str = "text-embedding-v3"
+    # 兼容旧前端字段；后端按 kb_type 选择 env 中的文本/多模态向量模型
+    embedding_model: str = ""
     vector_dim: int = 1536
     metadata_fields: Optional[List[MetadataFieldConfig]] = None
     retrieval_config: Optional[RetrievalConfig] = None
@@ -110,14 +104,11 @@ async def create_collection(req: CreateKbRequest):
     mf = [f.model_dump() for f in req.metadata_fields] if req.metadata_fields else []
     rc = req.retrieval_config.model_dump() if req.retrieval_config else {}
 
-    # 多模态 kb：强制使用 qwen3-vl-embedding，且 dense 和 image_dense 维度必须一致
-    embedding_model = req.embedding_model
+    # 标准库使用 EMBEDDING_MODEL，多模态库使用 MULTIMODAL_EMBEDDING_MODEL；维度由前端传入。
+    # 多模态库的 dense 和 image_dense 必须使用同一维度。
+    embedding_model = get_kb_embedding_model(req.kb_type)
     vector_dim = req.vector_dim
-    if req.kb_type == "multimodal":
-        embedding_model = "qwen3-vl-embedding"
-        image_vector_dim = rc.get("image_vector_dim", 1024)
-        vector_dim = image_vector_dim  # dense 和 image_dense 用同一维度
-        rc["image_vector_dim"] = image_vector_dim
+    rc["image_vector_dim"] = vector_dim
 
     # 在 Milvus 中创建 collection（传入 metadata_fields 以建倒排索引）
     get_milvus_service().get_or_create_collection(
@@ -126,7 +117,7 @@ async def create_collection(req: CreateKbRequest):
         image_mode=req.image_mode,
         metadata_fields=mf,
         kb_type=req.kb_type,
-        image_vector_dim=rc.get("image_vector_dim", 1024),
+        image_vector_dim=vector_dim,
     )
 
     # 在 PG 中记录配置

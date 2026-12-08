@@ -10,18 +10,10 @@ export const docApi = {
   startChunkingExcel: (categoryId, params = {}) => api.post(`/documents/start-chunking-excel/${categoryId}`, null, { params }),
 
   listJobs: (kbName, limit = 200) => api.get('/jobs', { params: { kb_name: kbName, limit } }),
-  getJob: (jobId) => api.get(`/jobs/${encodeURIComponent(jobId)}`),
-  upsertJob: (jobId) => api.post(`/jobs/${encodeURIComponent(jobId)}/upsert`),
 
   getChunksByJob: (jobId) => api.get(`/chunks/job/${encodeURIComponent(jobId)}`),
   editChunk: (jobId, chunkIndex, content) => api.put(`/chunks/job/${encodeURIComponent(jobId)}/chunk/${chunkIndex}`, { content }),
-  cleanChunk: (jobId, chunkIndex, instruction) => {
-    const fd = new FormData()
-    if (instruction) fd.append('instruction', instruction)
-    return api.post(`/chunks/job/${encodeURIComponent(jobId)}/chunk/${chunkIndex}/clean`, fd)
-  },
   revertChunk: (jobId, chunkIndex) => api.post(`/chunks/job/${encodeURIComponent(jobId)}/chunk/${chunkIndex}/revert`),
-  cleanJobChunks: (jobId, instruction) => api.post(`/chunks/job/${encodeURIComponent(jobId)}/clean`, { instruction }),
   revertJobChunks: (jobId) => api.post(`/chunks/job/${encodeURIComponent(jobId)}/revert`),
   upsertJobChunks: (jobId) => api.post(`/chunks/job/${encodeURIComponent(jobId)}/upsert`),
   batchUpsertJobs: (jobIds) => api.post('/chunks/batch-upsert', { job_ids: jobIds }),

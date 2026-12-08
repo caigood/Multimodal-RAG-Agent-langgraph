@@ -16,19 +16,13 @@
             检测连接
           </el-button>
           <div v-if="result">
-            <div v-if="result.architecture" class="info-block">
-              <div class="info-label">当前架构</div>
-              <div class="info-value">{{ result.architecture }}</div>
-              <div class="info-label" style="margin-top:10px">可用 MCP 工具</div>
-              <div style="margin-top:6px">
-                <el-tag
-                  v-for="tool in result.mcp_tools"
-                  :key="tool"
-                  type="success"
-                  size="small"
-                  style="margin:3px"
-                >{{ tool }}</el-tag>
-              </div>
+            <div class="info-block">
+              <div class="info-label">服务状态</div>
+              <div class="info-value">{{ result.status || '—' }}</div>
+              <div class="info-label" style="margin-top:10px">默认模型</div>
+              <div class="info-value">{{ result.default_model || '—' }}</div>
+              <div class="info-label" style="margin-top:10px">API Key</div>
+              <div class="info-value">{{ result.api_key_configured ? '已配置' : '未配置' }}</div>
             </div>
             <el-divider />
             <div class="info-label">完整响应</div>

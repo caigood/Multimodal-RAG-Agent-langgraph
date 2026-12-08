@@ -37,14 +37,6 @@ class JobRepository(BaseRepository):
         )
         return [self._normalize(row) for row in rows]
 
-    def get_by_file(self, file_id: str) -> Optional[Dict[str, Any]]:
-        """获取文件最新的 job"""
-        rows = self._execute_select(
-            "SELECT * FROM knowledge_job WHERE file_id = %s ORDER BY created_at DESC LIMIT 1",
-            (file_id,),
-        )
-        return self._normalize(rows[0]) if rows else None
-
     def list_by_kb(self, kb_id: str, limit: int = 500) -> List[Dict[str, Any]]:
         rows = self._execute_select(
             """

@@ -56,8 +56,6 @@ async def upload_document(
     background_tasks: BackgroundTasks,
     chunk_size: int = 500,
     chunk_overlap: int = 50,
-    image_dpi: int = 150,
-    sync_graph: bool = False,
 ) -> dict:
     """
     单文件上传入口：
@@ -111,7 +109,6 @@ async def upload_document(
         file_size=len(file_content),
         mime_type=_guess_mime(file_name),
         status="pending",
-        sync_graph=sync_graph,
     )
 
     job = get_job_repository().create(file_id=file_record["id"], kb_id=kb["id"])
@@ -128,12 +125,10 @@ async def upload_document(
         image_mode=kb["image_mode"],
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
-        image_dpi=image_dpi,
-        sync_graph=sync_graph,
     )
 
-    logger.info(f"[upload] {file_name} → job_id={job_id}, sync_graph={sync_graph}")
-    return {"job_id": job_id, "file_id": file_record["id"], "file_name": file_name, "sync_graph": sync_graph}
+    logger.info(f"[upload] {file_name} → job_id={job_id}")
+    return {"job_id": job_id, "file_id": file_record["id"], "file_name": file_name}
 
 
 # ── 类目文件上传到 OSS ────────────────────────────────────────────────────────
@@ -194,8 +189,6 @@ async def start_chunking(
     background_tasks: BackgroundTasks,
     chunk_size: int = 500,
     chunk_overlap: int = 50,
-    image_dpi: int = 150,
-    sync_graph: bool = False,
     excel_rows_per_chunk: int = 50,
 ) -> dict:
     """将类目下所有文件提交到知识库切分流水线，每个文件后台异步处理"""
@@ -228,7 +221,6 @@ async def start_chunking(
                 oss_key=oss_key,
                 category_file_id=f["id"],
                 status="pending",
-                sync_graph=sync_graph,
             )
             job = job_repo.create(file_id=file_record["id"], kb_id=kb["id"])
             job_id = job["id"]
@@ -244,8 +236,6 @@ async def start_chunking(
                 image_mode=kb["image_mode"],
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
-                image_dpi=image_dpi,
-                sync_graph=sync_graph,
                 excel_rows_per_chunk=excel_rows_per_chunk,
             )
             submitted.append({"file_name": file_name, "job_id": job_id})
@@ -354,7 +344,6 @@ async def start_chunking_excel(
                 oss_key=oss_key,
                 category_file_id=f["id"],
                 status="pending",
-                sync_graph=False,
             )
             job = job_repo.create(file_id=file_record["id"], kb_id=kb["id"])
 
@@ -369,8 +358,6 @@ async def start_chunking_excel(
                 image_mode=False,
                 chunk_size=500,
                 chunk_overlap=0,
-                image_dpi=150,
-                sync_graph=False,
                 excel_rows_per_chunk=excel_rows_per_chunk,
                 excel_column_config=config_map.get(f["id"]),
             )
@@ -394,8 +381,6 @@ async def _run_pipeline(
     image_mode: bool,
     chunk_size: int,
     chunk_overlap: int,
-    image_dpi: int,
-    sync_graph: bool = False,
     excel_rows_per_chunk: int = 50,
     excel_column_config: dict = None,
 ) -> None:
@@ -410,8 +395,6 @@ async def _run_pipeline(
         image_mode=image_mode,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
-        image_dpi=image_dpi,
-        sync_graph=sync_graph,
         excel_rows_per_chunk=excel_rows_per_chunk,
         excel_column_config=excel_column_config,
     )
@@ -429,12 +412,31 @@ def search_documents(
     rerank_top_n: Optional[int] = None,
 ) -> list:
     from app.services.milvus_service import get_milvus_service
+    from app.db import get_kb_repository
+
+    # 查询向量必须与知识库入库时的模型/维度一致：
+    # 标准库用 EMBEDDING_MODEL，多模态库用 MULTIMODAL_EMBEDDING_MODEL；维度取知识库记录。
+    kb = get_kb_repository().get_by_name(kb_name) or {}
+    query_dimension = kb.get("vector_dim")
+    query_text_vector = None
+    if kb.get("kb_type") == "multimodal" and query_dimension:
+        try:
+            from app.services.multimodal_embedding_service import get_multimodal_embedding_service
+            query_text_vector = get_multimodal_embedding_service().embed_text(
+                query, dimension=query_dimension
+            )
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"search_documents 多模态查询向量化失败: {e}")
+
     hits = get_milvus_service().hybrid_search(
         collection_name=kb_name,
         query=query,
         top_k=top_k,
         filter_expr=filter_expr,
         keyword_filter=keyword_filter or None,
+        query_dimension=query_dimension,
+        query_text_vector=query_text_vector,
     )
 
     # 批量查图片记录，给每个 hit 附上 image_map（placeholder → presigned URL）

@@ -12,7 +12,7 @@ load_dotenv()
 def _validate_env() -> None:
     """启动时校验必填配置"""
     missing = []
-    for key in ["DASHSCOPE_API_KEY", "OSS_BUCKET", "PG_HOST", "PG_USER", "PG_PASSWORD", "MILVUS_HOST"]:
+    for key in ["DASHSCOPE_API_KEY", "LLM_MODEL", "EMBEDDING_MODEL", "MULTIMODAL_EMBEDDING_MODEL", "OSS_BUCKET", "PG_HOST", "PG_USER", "PG_PASSWORD", "MILVUS_HOST"]:
         if not os.getenv(key):
             missing.append(key)
 
@@ -30,9 +30,16 @@ def _validate_env() -> None:
 class Settings:
     # ── LLM ──────────────────────────────────────────────────────────────────
     dashscope_api_key: str = os.getenv("DASHSCOPE_API_KEY", "")
-    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
-    default_model: str = os.getenv("LLM_MODEL", "qwen3.7-plus")
-    llm_clean_model: str = os.getenv("LLM_CLEAN_MODEL", "deepseek-v4-flash")
+    # 前端只展示这一个模型；所有文本调用统一走 DashScope OpenAI 兼容接口
+    default_model: str = os.getenv("LLM_MODEL", "").strip()
+    llm_clean_model: str = (
+        os.getenv("LLM_CLEAN_MODEL", "").strip() or default_model
+    )
+    llm_query_analysis_model: str = (
+        os.getenv("LLM_QUERY_ANALYSIS_MODEL", "").strip() or llm_clean_model
+    )
+    # 多模态知识库的生成模型（需支持图片输入）；必须通过 LLM_VISION_MODEL 配置，无默认值
+    llm_vision_model: str = os.getenv("LLM_VISION_MODEL", "").strip()
     temperature: float = 0.0
     max_tokens: int = 2000
     timeout: int = 60
@@ -55,26 +62,15 @@ class Settings:
     pg_user: str = os.getenv("PG_USER", "")
     pg_password: str = os.getenv("PG_PASSWORD", "")
 
-    # ── Neo4j 知识图谱 ────────────────────────────────────────────────────────
-    neo4j_uri: str = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    neo4j_user: str = os.getenv("NEO4J_USER", "neo4j")
-    neo4j_password: str = os.getenv("NEO4J_PASSWORD", "neo4j_password")
-    neo4j_database: str = os.getenv("NEO4J_DATABASE", "neo4j")
-    kg_extract_model: str = os.getenv("KG_EXTRACT_MODEL", os.getenv("LLM_CLEAN_MODEL", "deepseek-v4-flash"))
-
     # ── Embedding ─────────────────────────────────────────────────────────────
-    embedding_model: str = os.getenv("EMBEDDING_MODEL", "text-embedding-v3")
-    embedding_dimension: int = int(os.getenv("EMBEDDING_DIMENSION", "1536"))
+    # 标准（纯文本）知识库使用 EMBEDDING_MODEL；多模态知识库使用 MULTIMODAL_EMBEDDING_MODEL。
+    # 维度由创建知识库时指定，不从环境变量读取。
+    embedding_model: str = os.getenv("EMBEDDING_MODEL", "")
+    multimodal_embedding_model: str = os.getenv("MULTIMODAL_EMBEDDING_MODEL", "")
     embedding_batch_size: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "10"))
 
     # ── 检索与 Rerank ─────────────────────────────────────────────────────────
-    vector_top_k: int = int(os.getenv("VECTOR_TOP_K", "10"))
-    vector_score_threshold: float = float(os.getenv("VECTOR_SCORE_THRESHOLD", "0"))
     rerank_model: str = os.getenv("RERANK_MODEL", "qwen3-rerank")
-
-    # ── 切片 ──────────────────────────────────────────────────────────────────
-    chunk_size: int = int(os.getenv("CHUNK_SIZE", "500"))
-    chunk_overlap: int = int(os.getenv("CHUNK_OVERLAP", "50"))
 
     # ── OSS ───────────────────────────────────────────────────────────────────
     oss_access_key_id: str = os.getenv("OSS_ACCESS_KEY_ID", os.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID", ""))
@@ -104,10 +100,6 @@ class Settings:
     smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "RAG知识库助手")
     smtp_use_ssl: bool = os.getenv("SMTP_USE_SSL", "true").lower() == "true"
 
-    # ── 其他 ──────────────────────────────────────────────────────────────────
-    langsmith_tracing: bool = os.getenv("LANGSMITH_TRACING", "false").lower() == "true"
-    preload_graphs: bool = os.getenv("PRELOAD_GRAPHS", "false").lower() == "true"
-
     def __init__(self):
         _validate_env()
 
@@ -115,21 +107,38 @@ class Settings:
 settings = Settings()
 
 
-SUPPORTED_MODELS = {
-    "qwen3.7-plus": {"name": "qwen3.7-plus", "description": "主力对话模型，适合复杂问答与多智能体调度", "provider": "dashscope", "max_tokens": 32000},
-    "kimi-k2.6": {"name": "kimi-k2.6", "description": "Kimi 主力模型，适合通用问答与复杂推理", "provider": "dashscope", "max_tokens": 32000},
+# ── Embedding 维度 ────────────────────────────────────────────────────────────
+# 环境变量只负责“用哪个向量模型”，维度由知识库创建时选择。
+# 已知模型的合法维度在此维护；未知模型使用通用候选列表。
+EMBEDDING_MODEL_DIMENSIONS = {
+    "text-embedding-v3": [1024, 768, 512, 256, 128, 64],
+    "text-embedding-v4": [2048, 1536, 1024, 768, 512, 256, 128, 64],
+    "qwen3-vl-embedding": [2560, 2048, 1536, 1024, 768, 512, 256],
+    "tongyi-embedding-vision-plus-2026-03-06": [1152, 1024, 512, 256, 128, 64],
+    "tongyi-embedding-vision-flash-2026-03-06": [768, 512, 256, 128, 64],
 }
+DEFAULT_EMBEDDING_DIMENSIONS = [1024, 1536, 2048, 768, 512, 256, 128, 64]
 
-# 环境变量配置的默认模型必须可用，避免升级模型后还需同步修改注册表。
-SUPPORTED_MODELS.setdefault(
-    settings.default_model,
-    {
+
+def get_embedding_dimensions(model: str) -> list:
+    """返回指定向量模型的可选维度；未知模型返回通用候选列表。"""
+    return list(EMBEDDING_MODEL_DIMENSIONS.get(model, DEFAULT_EMBEDDING_DIMENSIONS))
+
+
+def get_kb_embedding_model(kb_type: str = "standard") -> str:
+    """按知识库类型返回 env 中配置的向量模型。"""
+    return settings.multimodal_embedding_model if kb_type == "multimodal" else settings.embedding_model
+
+
+# 只暴露环境变量 LLM_MODEL 配置的模型，前端模型选择器与后端校验共用这一份数据。
+SUPPORTED_MODELS = {
+    settings.default_model: {
         "name": settings.default_model,
-        "description": "环境变量配置的默认对话模型",
+        "description": "环境变量 LLM_MODEL 配置的模型",
         "provider": "dashscope",
         "max_tokens": 32000,
     },
-)
+}
 
 
 class SuccessMessages:

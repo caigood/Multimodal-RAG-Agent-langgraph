@@ -70,7 +70,7 @@ def create_supervisor_agent():
     # 这里创建模型只是为了能在注册工具时拿到模型的能力描述，
     # 实际请求时会根据前端传入的 model 参数动态切换模型。
     default_model = ChatOpenAI(
-        model=settings.default_model,           # 默认模型，如 qwen3.7-plus
+        model=settings.default_model,           # 由 .env 的 LLM_MODEL 指定
         temperature=settings.temperature,       # 控制生成随机性
         base_url=settings.dashscope_base_url,   # DashScope API 地址
         api_key=settings.dashscope_api_key,     # API Key

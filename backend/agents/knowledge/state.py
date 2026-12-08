@@ -28,8 +28,6 @@ class RAGConfig:
     model: str = settings.default_model
 
     # Retrieval settings
-    retrieval_strategy: RetrievalStrategy = RetrievalStrategy.HYBRID
-    vector_score_threshold: float = 0.0
     llm_context_top_k: int = 10
 
     # Rerank 配置
@@ -46,23 +44,13 @@ class RAGConfig:
     # Single-doc retrieval
     single_doc_top_k: int = 20
 
-    # User overrides
-    force_multi_doc: Optional[bool] = None
-    keyword_filter: Optional[str] = None
-
     # 多模态
     kb_type: str = "standard"
     query_image_url: Optional[str] = None
-    image_vector_dim: int = 1024
+    image_vector_dim: int = 1536
 
     # Memory settings
     memory_turns: int = 2
-
-    # Knowledge graph（Neo4j）
-    kg_enabled: bool = True
-    kg_graph_id: Optional[str] = None
-    kg_top_k: int = 5
-    kg_timeout_seconds: float = 2.0
 
     # 检索质量门控
     retrieval_quality_enabled: bool = True
@@ -72,6 +60,7 @@ class RAGConfig:
 
     # Knowledge base
     collection: Optional[str] = None
+    vector_dim: Optional[int] = None  # 标准库入库/检索维度，由知识库创建时指定
 
 
 @dataclass
@@ -81,18 +70,9 @@ class PerformanceMetrics:
     end_time: Optional[datetime] = None
     total_duration_ms: float = 0.0
     retrieval_duration_ms: float = 0.0
-    filter_duration_ms: float = 0.0
-    rerank_duration_ms: float = 0.0
-    generation_duration_ms: float = 0.0
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    total_tokens: int = 0
     llm_calls: int = 0
     total_chunks_retrieved: int = 0
-    chunks_after_filter: int = 0
     chunks_after_rerank: int = 0
-    confidence_score: float = 0.0
-    estimated_cost: float = 0.0
 
 
 class KnowledgeAgentState(TypedDict):
@@ -114,12 +94,8 @@ class KnowledgeAgentState(TypedDict):
     query_type: Optional[str]
     retrieval_strategy: Optional[RetrievalStrategy]
 
-    # Knowledge graph retrieval
-    kg_graph_chunks: List[Dict[str, Any]]
-
-    # Retrieval / filtering / rerank
+    # Retrieval / rerank
     merged_chunks: List[Dict[str, Any]]
-    filtered_chunks: List[Dict[str, Any]]
     reranked_chunks: List[Dict[str, Any]]
 
     # Generation output
@@ -157,12 +133,10 @@ def create_initial_state(
         "needs_rewrite": False,
         "standalone_query": query,
         "search_query": query,
-        "config": config or RAGConfig(vector_score_threshold=settings.vector_score_threshold),
+        "config": config or RAGConfig(),
         "query_type": None,
         "retrieval_strategy": None,
-        "kg_graph_chunks": [],
         "merged_chunks": [],
-        "filtered_chunks": [],
         "reranked_chunks": [],
         "sources": [],
         "answer": "",

@@ -10,15 +10,16 @@ Select / Rerank Node（single_doc 和 multi_doc 路径共用）
   single_doc 取 single_doc_rerank_top_k，multi_doc 取 multi_doc_rerank_top_k。
   rerank 失败时自动降级为原始 score 排序。
 
-数据来源按 query_type 确定：
-  multi_doc 路径使用 filtered_chunks（包括明确的空列表）。
-  single_doc 路径始终使用 merged_chunks。
+数据来源：single_doc 和 multi_doc 路径都使用 merged_chunks。
 """
 
 from typing import Dict, Any
+import logging
 from dataclasses import replace
 
 from ..state import KnowledgeAgentState
+
+logger = logging.getLogger(__name__)
 
 
 def _score(chunk) -> float:
@@ -33,17 +34,10 @@ def select_top_k_chunks(state: KnowledgeAgentState) -> Dict[str, Any]:
     """
     config = state["config"]
     is_multi_doc = state.get("query_type") == "multi_doc"
-    if is_multi_doc:
-        candidates = state.get("filtered_chunks")
-        if candidates is None:
-            candidates = []
-    else:
-        candidates = state.get("merged_chunks") or []
+    candidates = state.get("merged_chunks") or []
 
     is_multimodal = getattr(config, "kb_type", "standard") == "multimodal"
     rerank_enabled = getattr(config, "rerank_enabled", False) and not is_multimodal
-
-    print(f"\n[SelectTopK] candidates={len(candidates)}, rerank={rerank_enabled}, multi_doc={is_multi_doc}")
 
     try:
         if rerank_enabled and candidates:
@@ -68,7 +62,7 @@ def select_top_k_chunks(state: KnowledgeAgentState) -> Dict[str, Any]:
             top_chunks = sorted(candidates, key=_score, reverse=True)[:top_k]
             method = "score_sort"
 
-        print(f"[SelectTopK] method={method}, selected={len(top_chunks)}")
+        logger.info("[SelectTopK] candidates=%d, method=%s, selected=%d", len(candidates), method, len(top_chunks))
 
         metrics = replace(state["metrics"], chunks_after_rerank=len(top_chunks))
 
@@ -79,5 +73,5 @@ def select_top_k_chunks(state: KnowledgeAgentState) -> Dict[str, Any]:
         }
 
     except Exception as e:
-        print(f"[SelectTopK] Error: {e}")
+        logger.error("[SelectTopK] 截断/rerank 失败: %s", e, exc_info=True)
         return {"all_errors": [f"select_top_k failed: {e}"]}

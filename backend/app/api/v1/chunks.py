@@ -29,56 +29,18 @@ async def edit_chunk(job_id: str, chunk_index: int, body: EditChunkBody):
     return JSONResponse(content={"success": True, "message": "切片已更新"})
 
 
-@router.post("/job/{job_id}/chunk/{chunk_index}/clean")
-async def clean_single_chunk(job_id: str, chunk_index: int, instruction: Optional[str] = Form(None)):
-    cleaned = chunk_service.clean_single_chunk(job_id, chunk_index, instruction)
-    return JSONResponse(content={"success": True, "message": "清洗完成", "data": {"content": cleaned}})
-
-
 @router.post("/job/{job_id}/chunk/{chunk_index}/revert")
 async def revert_single_chunk(job_id: str, chunk_index: int):
     chunk_service.revert_single_chunk(job_id, chunk_index)
     return JSONResponse(content={"success": True, "message": "已恢复原始内容"})
 
 
-# ── 批量操作（按 job）────────────────────────────────────────────────────────
-
-class BatchCleanBody(BaseModel):
-    instruction: Optional[str] = None
-
-
-@router.post("/job/{job_id}/clean")
-async def clean_job_chunks(job_id: str, body: BatchCleanBody = BatchCleanBody()):
-    result = await chunk_service.clean_job_chunks(job_id, body.instruction)
-    return JSONResponse(content={
-        "success": True,
-        "message": f"清洗完成，成功 {result['success']}/{result['total']} 个",
-        "data": result,
-    })
-
+# ── 按文档批量操作 ───────────────────────────────────────────────────────────
 
 @router.post("/job/{job_id}/revert")
 async def revert_job_chunks(job_id: str):
     chunk_service.revert_job_chunks(job_id)
     return JSONResponse(content={"success": True, "message": "已恢复该 job 所有切片到原始内容"})
-
-
-# ── 全局批量操作 ──────────────────────────────────────────────────────────────
-
-@router.post("/clean-all")
-async def clean_all_chunks(body: BatchCleanBody = BatchCleanBody()):
-    result = await chunk_service.clean_all_chunks(body.instruction)
-    return JSONResponse(content={
-        "success": True,
-        "message": f"全量清洗完成，成功 {result['success']}，失败 {result['failed']}",
-        "data": result,
-    })
-
-
-@router.post("/revert-all")
-async def revert_all_chunks():
-    chunk_service.revert_all_chunks()
-    return JSONResponse(content={"success": True, "message": "已恢复所有切片到原始内容"})
 
 
 # ── 向量库上传 ────────────────────────────────────────────────────────────────

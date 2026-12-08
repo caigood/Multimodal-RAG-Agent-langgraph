@@ -2,14 +2,12 @@
 """
 切片业务逻辑
 """
-import asyncio
 import uuid
 import logging
 from typing import Optional
 
 from app.core.exceptions import ForbiddenError, NotFoundError, ExternalServiceError
 from app.db import get_chunk_repository, get_job_repository, get_chunk_image_repository, get_file_repository
-from app.services.chunk_cleaner import clean_single_chunk_with_llm
 from app.services.oss_service import get_oss_service
 
 logger = logging.getLogger(__name__)
@@ -41,10 +39,6 @@ def get_chunks_by_job(job_id: str) -> dict:
     return {"job_id": job_id, "chunks": chunks, "total": len(chunks)}
 
 
-def list_all_job_ids() -> list:
-    return get_chunk_repository().list_all_job_ids()
-
-
 # ── 单切片操作 ────────────────────────────────────────────────────────────────
 
 def edit_chunk(job_id: str, chunk_index: int, content: str) -> None:
@@ -55,17 +49,6 @@ def edit_chunk(job_id: str, chunk_index: int, content: str) -> None:
     chunk_repo.update_content_by_index(job_id, chunk_index, content, status="edited")
 
 
-def clean_single_chunk(job_id: str, chunk_index: int, instruction: Optional[str] = None) -> str:
-    check_not_vectorized(job_id)
-    chunk_repo = get_chunk_repository()
-    chunk = chunk_repo.get_by_job_and_index(job_id, chunk_index)
-    if not chunk:
-        raise NotFoundError(f"切片不存在: job_id={job_id}, chunk_index={chunk_index}")
-    cleaned = clean_single_chunk_with_llm(chunk.get("current_content") or "", instruction)
-    chunk_repo.update_content_by_index(job_id, chunk_index, cleaned, status="cleaned")
-    return cleaned
-
-
 def revert_single_chunk(job_id: str, chunk_index: int) -> None:
     check_not_vectorized(job_id)
     chunk_repo = get_chunk_repository()
@@ -74,62 +57,11 @@ def revert_single_chunk(job_id: str, chunk_index: int) -> None:
     chunk_repo.revert_chunk_by_index(job_id, chunk_index)
 
 
-# ── 批量操作（按 job）────────────────────────────────────────────────────────
-
-async def clean_job_chunks(job_id: str, instruction: Optional[str] = None) -> dict:
-    check_not_vectorized(job_id)
-    chunk_repo = get_chunk_repository()
-    chunks = chunk_repo.get_by_job(job_id)
-    if not chunks:
-        raise NotFoundError("该 job 暂无切片数据")
-
-    async def _clean_one(chunk: dict) -> Optional[dict]:
-        try:
-            cleaned = await asyncio.to_thread(
-                clean_single_chunk_with_llm, chunk["current_content"], instruction
-            )
-            await asyncio.to_thread(chunk_repo.update_content, chunk["chunk_id"], cleaned, "cleaned")
-            return None
-        except Exception as e:
-            return {"chunk_id": chunk["chunk_id"], "error": str(e)}
-
-    results = await asyncio.gather(*[_clean_one(c) for c in chunks])
-    errors = [r for r in results if r is not None]
-    return {"success": len(chunks) - len(errors), "failed": len(errors), "total": len(chunks), "errors": errors}
-
+# ── 按文档批量操作 ───────────────────────────────────────────────────────────
 
 def revert_job_chunks(job_id: str) -> None:
     check_not_vectorized(job_id)
     get_chunk_repository().revert_job(job_id)
-
-
-# ── 全局批量操作 ──────────────────────────────────────────────────────────────
-
-async def clean_all_chunks(instruction: Optional[str] = None) -> dict:
-    chunk_repo = get_chunk_repository()
-    job_ids = list_all_job_ids()
-
-    async def _clean_chunk(chunk: dict) -> bool:
-        try:
-            cleaned = await asyncio.to_thread(
-                clean_single_chunk_with_llm, chunk["current_content"], instruction
-            )
-            await asyncio.to_thread(chunk_repo.update_content, chunk["chunk_id"], cleaned, "cleaned")
-            return True
-        except Exception:
-            return False
-
-    all_chunks = []
-    for job_id in job_ids:
-        all_chunks.extend(chunk_repo.get_by_job(job_id))
-
-    results = await asyncio.gather(*[_clean_chunk(c) for c in all_chunks])
-    total_success = sum(1 for r in results if r)
-    return {"success": total_success, "failed": len(results) - total_success}
-
-
-def revert_all_chunks() -> None:
-    get_chunk_repository().revert_all()
 
 
 # ── 向量库上传 ────────────────────────────────────────────────────────────────

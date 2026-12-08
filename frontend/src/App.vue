@@ -86,7 +86,7 @@ import DevTools from './components/DevTools.vue'
 import DashboardView from './views/DashboardView.vue'
 
 const activeMenu = ref('dashboard')
-const selectedModel = ref('qwen3.7-plus')
+const selectedModel = ref('')
 const availableModels = ref([])
 const apiStatus = ref(false)
 const adminResetKey = ref(0)
@@ -126,9 +126,8 @@ onMounted(async () => {
     selectedModel.value = res.default_model
     apiStatus.value = true
   } catch {
-    availableModels.value = [
-      { name: 'qwen3.7-plus' }, { name: 'kimi-k2.6' }
-    ]
+    availableModels.value = []
+    selectedModel.value = ''
   }
 })
 </script>

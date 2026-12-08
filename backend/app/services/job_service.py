@@ -5,7 +5,6 @@ run_job_pipeline：切分 → 写 chunk → embedding → 写 Milvus → done
 """
 import asyncio
 import logging
-from typing import Optional
 
 from app.core.exceptions import NotFoundError
 from app.db import get_job_repository, get_chunk_repository, get_file_repository, get_chunk_image_repository
@@ -24,13 +23,6 @@ def list_jobs(kb_name: str, limit: int = 200) -> dict:
     return {"jobs": jobs, "total": len(jobs)}
 
 
-def get_job_detail(job_id: str) -> dict:
-    job = get_job_repository().get(job_id)
-    if not job:
-        raise NotFoundError("任务不存在")
-    return {"job": job}
-
-
 # ── 流水线 ────────────────────────────────────────────────────────────────────
 
 async def run_job_pipeline(
@@ -43,8 +35,6 @@ async def run_job_pipeline(
     image_mode: bool,
     chunk_size: int,
     chunk_overlap: int,
-    image_dpi: int,
-    sync_graph: bool = False,
     excel_rows_per_chunk: int = 50,
     excel_column_config: dict = None,
 ) -> None:
@@ -52,7 +42,6 @@ async def run_job_pipeline(
     完整流水线：
     pending → chunking → chunked → embedding → done
     任何阶段失败 → error
-    如果 sync_graph=True，向量化完成后同步到知识图谱
     """
     job_repo = get_job_repository()
     file_repo = get_file_repository()
@@ -73,7 +62,6 @@ async def run_job_pipeline(
                 file_name=file_name,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
-                image_dpi=image_dpi,
             )
         else:
             chunks = await asyncio.to_thread(
@@ -174,7 +162,7 @@ async def upsert_job_to_milvus(job_id: str) -> dict:
     milvus_svc.get_or_create_collection(
         kb["name"], dim=kb["vector_dim"],
         kb_type=kb.get("kb_type", "standard"),
-        image_vector_dim=kb.get("retrieval_config", {}).get("image_vector_dim", 1024),
+        image_vector_dim=kb.get("retrieval_config", {}).get("image_vector_dim") or kb["vector_dim"],
     )
 
     if kb.get("kb_type") == "multimodal":
@@ -200,33 +188,6 @@ async def upsert_job_to_milvus(job_id: str) -> dict:
         return result
 
     job_repo.mark_vectorized(job_id)
-
-    # 如果用户选择了"同步到知识图谱"，向量化完成后同步到 KT
-    if file_record.get("sync_graph"):
-        file_repo = get_file_repository()
-        file_repo.update_graph_sync_status(file_record["id"], "syncing")
-        try:
-            from app.services.kg_graph_sync_service import get_kg_graph_sync_service
-            kg_sync = get_kg_graph_sync_service()
-            await kg_sync.sync_chunks_to_graph(
-                job_id=job_id,
-                kb_name=kb["name"],
-                file_name=file_record["file_name"],
-                chunks=[
-                    {
-                        "chunk_id": c["chunk_id"],
-                        "content": c["current_content"],
-                        "chunk_index": c["chunk_index"],
-                    }
-                    for c in pg_chunks if c.get("current_content")
-                ],
-            )
-            file_repo.update_graph_sync_status(file_record["id"], "synced")
-            logger.info(f"[pipeline] 图谱同步完成 job_id={job_id}")
-        except Exception as e:
-            file_repo.update_graph_sync_status(file_record["id"], "error", str(e))
-            logger.error(f"[pipeline] 图谱同步失败 job_id={job_id}: {e}")
-
     return result
 
 
@@ -254,7 +215,6 @@ def _upsert_chunks_in_batches(milvus_svc, kb: dict, chunks: list) -> dict:
 
     kb_name = kb["name"]
     vector_dim = kb["vector_dim"]
-    embedding_model = kb.get("embedding_model")
     metadata_fields = kb.get("metadata_fields") or []
 
     fulltext_keys = [
@@ -263,69 +223,60 @@ def _upsert_chunks_in_batches(milvus_svc, kb: dict, chunks: list) -> dict:
     ]
 
     embedding_svc = get_embedding_service()
-    original_model = embedding_svc.model
-    if embedding_model and embedding_model != original_model:
-        embedding_svc.model = embedding_model
 
     total_upserted = 0
     failed_batches = []
     total_batches = (len(chunks) + _UPSERT_BATCH - 1) // _UPSERT_BATCH
 
-    try:
-        for batch_start in range(0, len(chunks), _UPSERT_BATCH):
-            batch = chunks[batch_start: batch_start + _UPSERT_BATCH]
-            batch_no = batch_start // _UPSERT_BATCH + 1
+    for batch_start in range(0, len(chunks), _UPSERT_BATCH):
+        batch = chunks[batch_start: batch_start + _UPSERT_BATCH]
+        batch_no = batch_start // _UPSERT_BATCH + 1
 
-            texts = []
-            for c in batch:
-                clean = _IMAGE_PH_RE.sub('', c["content"]).strip()
-                if fulltext_keys:
-                    meta = c.get("metadata") or {}
-                    prefix = "\n".join(
-                        f"{k}：{meta[k]}" for k in fulltext_keys if meta.get(k)
-                    )
-                    texts.append(f"{prefix}\n\n{clean}" if prefix else clean)
+        texts = []
+        for c in batch:
+            clean = _IMAGE_PH_RE.sub('', c["content"]).strip()
+            if fulltext_keys:
+                meta = c.get("metadata") or {}
+                prefix = "\n".join(
+                    f"{k}：{meta[k]}" for k in fulltext_keys if meta.get(k)
+                )
+                texts.append(f"{prefix}\n\n{clean}" if prefix else clean)
+            else:
+                texts.append(clean)
+
+        for attempt in range(5):
+            try:
+                vectors = embedding_svc.embed_texts(texts, dimension=vector_dim)
+                if len(vectors) != len(batch):
+                    raise RuntimeError(f"向量数量不匹配: {len(vectors)} vs {len(batch)}")
+
+                data = []
+                for chunk, vec, indexed_content in zip(batch, vectors, texts):
+                    row = {
+                        "chunk_id":    chunk["chunk_id"],
+                        "job_id":      chunk.get("job_id", ""),
+                        "file_name":   chunk.get("file_name", ""),
+                        "chunk_index": int(chunk.get("chunk_index", 0)),
+                        "content":     indexed_content,
+                        "dense":       vec,
+                    }
+                    for k, v in (chunk.get("metadata") or {}).items():
+                        if k not in row:
+                            row[k] = v
+                    data.append(row)
+
+                res = milvus_svc.client.upsert(collection_name=kb_name, data=data)
+                total_upserted += res.get("upsert_count", len(data))
+                logger.info(f"[upsert] 批次 {batch_no}/{total_batches} 完成，累计 {total_upserted} 条")
+                break
+            except Exception as e:
+                wait = min(2 ** attempt * 2, 60)
+                if attempt < 4:
+                    logger.warning(f"[upsert] 批次 {batch_no} 第 {attempt+1} 次失败，{wait}s 后重试: {e}")
+                    time.sleep(wait)
                 else:
-                    texts.append(clean)
-
-            success = False
-            for attempt in range(5):
-                try:
-                    vectors = embedding_svc.embed_texts(texts, dimension=vector_dim)
-                    if len(vectors) != len(batch):
-                        raise RuntimeError(f"向量数量不匹配: {len(vectors)} vs {len(batch)}")
-
-                    data = []
-                    for chunk, vec, indexed_content in zip(batch, vectors, texts):
-                        row = {
-                            "chunk_id":    chunk["chunk_id"],
-                            "job_id":      chunk.get("job_id", ""),
-                            "file_name":   chunk.get("file_name", ""),
-                            "chunk_index": int(chunk.get("chunk_index", 0)),
-                            "content":     indexed_content,
-                            "dense":       vec,
-                        }
-                        for k, v in (chunk.get("metadata") or {}).items():
-                            if k not in row:
-                                row[k] = v
-                        data.append(row)
-
-                    res = milvus_svc.client.upsert(collection_name=kb_name, data=data)
-                    total_upserted += res.get("upsert_count", len(data))
-                    logger.info(f"[upsert] 批次 {batch_no}/{total_batches} 完成，累计 {total_upserted} 条")
-                    success = True
-                    break
-                except Exception as e:
-                    wait = min(2 ** attempt * 2, 60)
-                    if attempt < 4:
-                        logger.warning(f"[upsert] 批次 {batch_no} 第 {attempt+1} 次失败，{wait}s 后重试: {e}")
-                        time.sleep(wait)
-                    else:
-                        logger.error(f"[upsert] 批次 {batch_no} 最终失败: {e}")
-                        failed_batches.append(batch_no)
-
-    finally:
-        embedding_svc.model = original_model
+                    logger.error(f"[upsert] 批次 {batch_no} 最终失败: {e}")
+                    failed_batches.append(batch_no)
 
     return {
         "upsert_count": total_upserted,
@@ -350,7 +301,6 @@ def _parse_image_mode(
     file_name: str,
     chunk_size: int,
     chunk_overlap: int,
-    image_dpi: int,
 ):
     from app.services.doc_image_parser import parse_pdf, parse_word
     ext = file_name.lower().rsplit(".", 1)[-1]
@@ -362,7 +312,6 @@ def _parse_image_mode(
             file_name=file_name,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
-            image_dpi=image_dpi,
         )
     elif ext in ("docx", "doc"):
         return parse_word(
@@ -441,8 +390,8 @@ def _extract_text(file_content: bytes, ext: str, file_name: str) -> str:
 def _upsert_multimodal_chunks(kb: dict, job_id: str, milvus_chunks: list) -> dict:
     """
     多模态知识库向量化：
-    - 文本向量：qwen3-vl-embedding embed_text（与图片在同一语义空间）
-    - 图片向量：qwen3-vl-embedding embed_image（nullable，无图片切片设为 None）
+    - 文本向量：env MULTIMODAL_EMBEDDING_MODEL 的 embed_text（与图片在同一语义空间）
+    - 图片向量：env MULTIMODAL_EMBEDDING_MODEL 的 embed_image（nullable，无图片切片设为 None）
     
     优化：向量化前剥离图片占位符（<<IMAGE:xxx>>），避免污染向量和 BM25。
     """
@@ -459,7 +408,7 @@ def _upsert_multimodal_chunks(kb: dict, job_id: str, milvus_chunks: list) -> dic
     oss_svc = get_oss_service()
     img_repo = get_chunk_image_repository()
     # 多模态 kb 的 vector_dim 已在创建时与 image_vector_dim 强制对齐
-    image_dim = kb.get("vector_dim", 1024)
+    image_dim = kb.get("vector_dim", 1536)
     kb_name = kb["name"]
 
     # 批量查询所有切片的图片记录
@@ -481,7 +430,7 @@ def _upsert_multimodal_chunks(kb: dict, job_id: str, milvus_chunks: list) -> dic
         # 剥离图片占位符（向量化和 BM25 不感知占位符）
         clean_content = _IMAGE_PH_RE.sub('', content).strip()
 
-        # 文本向量（qwen3-vl-embedding，与图片同语义空间）
+        # 文本向量（env MULTIMODAL_EMBEDDING_MODEL，与图片同语义空间）
         try:
             text_vec = mm_svc.embed_text(clean_content, dimension=image_dim)
         except Exception as e:

@@ -21,38 +21,47 @@ class EmbeddingService:
         dashscope.api_key = settings.dashscope_api_key
         self.model = settings.embedding_model
         self.batch_size = settings.embedding_batch_size
-        self.dimension = settings.embedding_dimension
 
-    def embed_texts(self, texts: List[str], dimension: Optional[int] = None) -> List[List[float]]:
+    def embed_texts(
+        self,
+        texts: List[str],
+        dimension: int,
+        model: Optional[str] = None,
+    ) -> List[List[float]]:
         """
         批量生成向量。
         DashScope 单次最多 25 条，超出自动分批。
         返回与 texts 等长的向量列表。
-        dimension: 指定输出维度，None 则使用配置默认值
+        dimension: 必填，由知识库创建时指定。
+        model: 可选，默认使用全局 EMBEDDING_MODEL；传入时按指定模型生成。
         """
         if not texts:
             return []
 
-        dim = dimension or self.dimension
         all_vectors: List[List[float]] = []
         for i in range(0, len(texts), self.batch_size):
             batch = texts[i: i + self.batch_size]
-            vectors = self._embed_batch(batch, dimension=dim)
+            vectors = self._embed_batch(batch, dimension=dimension, model=model)
             all_vectors.extend(vectors)
 
         return all_vectors
 
-    def embed_query(self, text: str, dimension: Optional[int] = None) -> List[float]:
-        """单条查询向量"""
-        dim = dimension or self.dimension
-        vectors = self._embed_batch([text], dimension=dim)
+    def embed_query(self, text: str, dimension: int, model: Optional[str] = None) -> List[float]:
+        """单条查询向量，dimension 必须与知识库入库维度一致。"""
+        vectors = self._embed_batch([text], dimension=dimension, model=model)
         return vectors[0] if vectors else []
 
-    def _embed_batch(self, texts: List[str], retry: int = 5, dimension: Optional[int] = None) -> List[List[float]]:
+    def _embed_batch(
+        self,
+        texts: List[str],
+        dimension: int,
+        model: Optional[str] = None,
+        retry: int = 5,
+    ) -> List[List[float]]:
         for attempt in range(retry):
             try:
                 resp = TextEmbedding.call(
-                    model=self.model,
+                    model=model or self.model,
                     input=texts,
                     dimension=dimension,
                 )

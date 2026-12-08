@@ -144,12 +144,6 @@ class OSSService:
             logger.error(f"生成临时 URL 失败: {object_key}, error={e}")
             raise Exception(f"生成临时 URL 失败: {object_key}, error={e}")
 
-    def get_presigned_url_by_category(
-        self, category_name: str, file_name: str, expires: int = 3600
-    ) -> str:
-        """通过类目名和文件名生成临时 URL"""
-        object_key = f"{category_name}/{file_name}"
-        return self.get_presigned_url(object_key, expires)
 
 
 _instance: Optional[OSSService] = None

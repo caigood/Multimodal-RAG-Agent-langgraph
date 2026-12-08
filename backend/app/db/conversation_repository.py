@@ -51,48 +51,12 @@ class ConversationRepository(BaseRepository):
         )
         return [self._norm_session(r) for r in rows]
 
-    def touch_session(self, session_id: str) -> None:
-        """更新 updated_at，用于排序"""
-        self._execute_sql(
-            "UPDATE conversation_session SET updated_at = NOW() WHERE id = %s",
-            (session_id,),
-        )
-
     def delete_session(self, session_id: str) -> None:
         self._execute_sql(
             "DELETE FROM conversation_session WHERE id = %s", (session_id,)
         )
 
     # ── Message ───────────────────────────────────────────────────────────────
-
-    def add_message(
-        self,
-        *,
-        session_id: str,
-        role: str,
-        content: str,
-        sources: Optional[list] = None,
-        confidence: Optional[float] = None,
-        image_placeholders: Optional[List[str]] = None,
-        query_image_oss_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        rows = self._execute_returning(
-            """
-            INSERT INTO conversation_message
-                (session_id, role, content, sources, confidence, image_placeholders, query_image_oss_key)
-            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *
-            """,
-            (
-                session_id,
-                role,
-                content,
-                json.dumps(sources or []),
-                confidence,
-                image_placeholders or [],
-                query_image_oss_key,
-            ),
-        )
-        return self._norm_message(rows[0]) if rows else {}
 
     def list_messages(self, session_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         rows = self._execute_select(
@@ -141,18 +105,6 @@ class ConversationRepository(BaseRepository):
             (oss_key,),
         )
         return bool(rows)
-
-    def get_image_placeholders_by_session(self, session_id: str) -> List[str]:
-        """收集会话内所有消息的占位符，用于批量 resolve"""
-        rows = self._execute_select(
-            "SELECT image_placeholders FROM conversation_message WHERE session_id = %s",
-            (session_id,),
-        )
-        result = []
-        for r in rows:
-            phs = r.get("image_placeholders") or []
-            result.extend(phs)
-        return list(set(result))
 
     # ── Normalize ─────────────────────────────────────────────────────────────
 

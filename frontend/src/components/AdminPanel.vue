@@ -1,21 +1,14 @@
 <template>
   <div class="admin-panel">
-    <!-- 知识图谱视图 -->
-    <KnowledgeGraphPanel
-      v-if="graphKbName"
-      :kb-name="graphKbName"
-      @back="graphKbName = ''"
-    />
-
     <!-- 知识库详情视图 -->
-    <div v-else-if="currentCollection">
+    <div v-if="currentCollection">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
         <el-button :icon="ArrowLeft" circle size="small" @click="currentCollection = null" />
         <span style="font-size:16px;font-weight:600">{{ currentCollection.display_name || currentCollection.name }}</span>
         <el-tag type="info" size="small">{{ currentCollection.name }}</el-tag>
-        <el-tag size="small" v-if="currentCollection.embedding_model">{{ currentCollection.embedding_model }}</el-tag>
+        <el-tag size="small">{{ detailModel || '—' }}</el-tag>
       </div>
-      <el-tabs type="border-card">
+      <el-tabs v-model="detailTab" type="border-card">
         <el-tab-pane label="📤 上传文档" name="upload">
           <DocUpload
             :collection="currentCollection.name"
@@ -56,8 +49,10 @@
           </template>
           <el-table :data="collections" v-loading="colListLoading" empty-text="暂无知识库">
             <el-table-column prop="name" label="知识库名称" min-width="160" />
-            <el-table-column prop="embedding_model" label="Embedding 模型" min-width="160" />
-            <el-table-column prop="dimension" label="维度" width="80" />
+            <el-table-column label="Embedding 模型" min-width="160">
+              <template #default="{ row }">{{ rowModel(row) || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="vector_dim" label="维度" width="80" />
             <el-table-column prop="full_text_retrieval_fields" label="全文检索字段" min-width="120" show-overflow-tooltip />
             <el-table-column label="图文模式" width="90" align="center">
               <template #default="{ row }">
@@ -70,12 +65,11 @@
                 <span>{{ formatMetaFields(row.metadata_fields) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="310" fixed="right">
+            <el-table-column label="操作" width="240" fixed="right">
               <template #default="{ row }">
                 <div style="display:flex;align-items:center;white-space:nowrap">
                   <el-button type="primary" size="small" plain @click="enterCollection(row)">管理</el-button>
                   <el-button type="warning" size="small" plain style="margin-left:4px" @click="openRetrievalDialog(row)">配置</el-button>
-                  <el-button type="warning" size="small" plain style="margin-left:4px" @click="openKnowledgeGraph(row)">知识图谱</el-button>
                   <el-popconfirm
                     :title="`确认删除知识库「${row.name}」？`"
                     confirm-button-text="删除" cancel-button-text="取消"
@@ -97,10 +91,6 @@
           <el-form :model="retrievalForm" label-width="160px">
 
             <el-divider content-position="left">混合检索</el-divider>
-            <el-form-item label="启用知识图谱检索">
-              <el-switch v-model="retrievalForm.kg_enabled" active-text="开启" inactive-text="关闭" />
-              <div class="tip">只控制问答阶段是否融合图谱；首次和二次检索共同服从此开关；不会影响文档上传时是否同步图谱</div>
-            </el-form-item>
             <el-divider content-position="left">检索数量</el-divider>
             <el-form-item label="多文档：文档数">
               <el-input-number v-model="retrievalForm.multi_doc_top_k" :min="1" :max="500" style="width:120px" />
@@ -184,32 +174,16 @@
             </el-form-item>
 
             <el-divider content-position="left">向量配置</el-divider>
-            <template v-if="colForm.kb_type === 'standard'">
-              <el-form-item label="Embedding 模型">
-                <el-select v-model="colForm.embedding_model" @change="onModelChange" style="width:320px">
-                  <el-option label="text-embedding-v3（支持自定义维度）" value="text-embedding-v3" />
-                  <el-option label="text-embedding-v4（支持 1536 / 2048 维）" value="text-embedding-v4" />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="向量维度">
-                <el-select v-model="colForm.dimension" style="width:200px">
-                  <el-option v-for="d in availableDims" :key="d" :label="`${d} 维`" :value="d" />
-                </el-select>
-                <span class="tip" style="margin-left:8px">{{ dimTip }}</span>
-              </el-form-item>
-            </template>
-            <template v-else>
-              <el-form-item label="Embedding 模型">
-                <el-tag type="success">qwen3-vl-embedding（自动）</el-tag>
-                <div class="tip">多模态知识库固定使用 qwen3-vl-embedding，文字和图片在同一语义空间</div>
-              </el-form-item>
-              <el-form-item label="向量维度">
-                <el-select v-model="colForm.retrieval_config.image_vector_dim" style="width:200px">
-                  <el-option v-for="d in [256,512,768,1024,1536,2048,2560]" :key="d" :label="`${d} 维`" :value="d" />
-                </el-select>
-                <div class="tip">文本和图片向量统一使用此维度，推荐 1024</div>
-              </el-form-item>
-            </template>
+            <el-form-item label="Embedding 模型">
+              <el-tag type="success">{{ envModel || '加载中…' }}</el-tag>
+              <div class="tip">标准库使用 EMBEDDING_MODEL，多模态库使用 MULTIMODAL_EMBEDDING_MODEL</div>
+            </el-form-item>
+            <el-form-item label="向量维度" required>
+              <el-select v-model="colForm.dimension" style="width:200px" placeholder="请选择向量维度">
+                <el-option v-for="d in availableDims" :key="d" :label="`${d} 维`" :value="d" />
+              </el-select>
+              <span class="tip" style="margin-left:8px">{{ dimTip }}</span>
+            </el-form-item>
 
             <el-divider content-position="left">图文模式</el-divider>
             <el-form-item label="知识库类型">
@@ -217,7 +191,7 @@
                 <el-radio value="standard">标准（文本检索）</el-radio>
                 <el-radio value="multimodal">多模态（文本 + 图片联合检索）</el-radio>
               </el-radio-group>
-              <div class="tip">多模态使用 qwen3-vl-embedding，文字和图片在同一语义空间，支持以文搜图</div>
+              <div class="tip">标准库和多模态库统一使用后端 .env 的 EMBEDDING_MODEL；多模态库的文字和图片在同一语义空间</div>
             </el-form-item>
             <el-form-item label="启用图文模式">
               <el-switch v-model="colForm.image_mode" :disabled="colForm.kb_type === 'multimodal'" active-text="开启" inactive-text="关闭" />
@@ -225,10 +199,6 @@
             </el-form-item>
 
             <el-divider content-position="left">检索配置</el-divider>
-            <el-form-item label="启用知识图谱检索">
-              <el-switch v-model="colForm.retrieval_config.kg_enabled" active-text="开启" inactive-text="关闭" />
-              <div class="tip">只控制问答阶段是否融合图谱；首次和二次检索共同服从此开关；不会影响文档上传时是否同步图谱</div>
-            </el-form-item>
             <el-form-item label="多文档：文档数">
               <el-input-number v-model="colForm.retrieval_config.multi_doc_top_k" :min="1" :max="500" style="width:120px" />
               <div class="tip">{{ colForm.retrieval_config.rerank_enabled ? '作为 Rerank 候选池，建议 ≥ 50' : '最多返回多少个不同文档的结果' }}</div>
@@ -278,11 +248,20 @@
             </div>
           </template>
           <el-descriptions :column="2" border v-if="config">
-            <el-descriptions-item label="实例 ID">{{ config.instance_id }}</el-descriptions-item>
-            <el-descriptions-item label="区域">{{ config.region_id }}</el-descriptions-item>
-            <el-descriptions-item label="命名空间">{{ config.namespace }}</el-descriptions-item>
-            <el-descriptions-item label="当前文档集合">{{ config.collection }}</el-descriptions-item>
-            <el-descriptions-item label="Embedding 模型" :span="2">{{ config.embedding_model }}</el-descriptions-item>
+            <el-descriptions-item label="Milvus 地址" :span="2">
+              {{ config.milvus?.host }}:{{ config.milvus?.port }}
+            </el-descriptions-item>
+            <el-descriptions-item label="PostgreSQL" :span="2">
+              {{ config.postgres?.host }}:{{ config.postgres?.port }} / {{ config.postgres?.db }}
+            </el-descriptions-item>
+            <el-descriptions-item label="文本 Embedding 模型">{{ config.embedding?.text?.model || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="多模态 Embedding 模型">{{ config.embedding?.multimodal?.model || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="文本可选维度" :span="2">
+              {{ (config.embedding?.text?.supported_dimensions || []).join(' / ') }}
+            </el-descriptions-item>
+            <el-descriptions-item label="多模态可选维度" :span="2">
+              {{ (config.embedding?.multimodal?.supported_dimensions || []).join(' / ') }}
+            </el-descriptions-item>
           </el-descriptions>
           <el-empty v-else description="暂无配置信息" />
         </el-card>
@@ -301,7 +280,6 @@ import DocUpload from './doc/DocUpload.vue'
 import DocList from './doc/DocList.vue'
 import DocSearch from './doc/DocSearch.vue'
 import ChunkEditorPanel from './doc/ChunkEditorPanel.vue'
-import KnowledgeGraphPanel from './doc/KnowledgeGraphPanel.vue'
 
 const props = defineProps({
   activeTab: { type: String, default: 'collections' },
@@ -340,33 +318,31 @@ const formatMetaFields = (fields) => {
 
 // ── 知识库详情 ────────────────────────────────────────────────────────────────
 const currentCollection = ref(null)
+// 知识库详情页当前标签；每次进入知识库都回到“上传文档”
+const detailTab = ref('upload')
 const chunkEditorVisible = ref(false)
 const currentJobId = ref('')
 const chunkEditorReadonly = ref(false)
 const docListRef = ref(null)
 
-// 知识图谱视图
-const graphKbName = ref('')
-
 // 每次从左侧重新进入知识库，都回到列表首页，不保留详情页状态。
 watch(() => props.resetKey, () => {
   currentTab.value = 'collections'
   currentCollection.value = null
-  graphKbName.value = ''
   chunkEditorVisible.value = false
   currentJobId.value = ''
 })
 
-const enterCollection = (row) => { currentCollection.value = row }
+const enterCollection = (row) => {
+  detailTab.value = 'upload'
+  currentCollection.value = row
+}
 const openChunkEditor = (jobId, readonly = false) => {
   currentJobId.value = jobId
   chunkEditorReadonly.value = readonly
   chunkEditorVisible.value = true
 }
 const onVectorized = () => { docListRef.value?.load() }
-const openKnowledgeGraph = (row) => {
-  graphKbName.value = row.name
-}
 
 // ── 配置信息 ──────────────────────────────────────────────────────────────────
 const config = ref(null)
@@ -377,6 +353,7 @@ const loadConfig = async () => {
     const { data } = await docApi.getAdminConfig()
     if (data.success) {
       config.value = data.data
+      applyEmbeddingDefaults()
     }
   } catch (e) {
     ElMessage.error('加载配置失败: ' + (e.response?.data?.detail || e.message))
@@ -412,17 +389,17 @@ const colCreateLoading = ref(false)
 
 const defaultColForm = () => ({
   collection: '',
-  embedding_model: 'text-embedding-v3', dimension: 1024,
+  embedding_model: '',
+  dimension: null,
   image_mode: false,
   kb_type: 'standard',
   retrieval_config: {
-    kg_enabled: true,
     multi_doc_top_k: 20,
     multi_doc_group_size: 3,
     strict_group_size: false,
     single_doc_top_k: 20,
     llm_context_top_k: 10,
-    image_vector_dim: 1024,
+    image_vector_dim: 1536,
     memory_turns: 2,
     rerank_enabled: false,
     single_doc_rerank_top_k: 5,
@@ -431,29 +408,48 @@ const defaultColForm = () => ({
 })
 const colForm = ref(defaultColForm())
 
-const MODEL_DIMS = {
-  'text-embedding-v3': [1024, 768, 512, 256, 128, 64],
-  'text-embedding-v4': [1536, 2048],
-}
+// 向量模型由后端 .env 按知识库类型指定；前端只展示并让用户选择对应模型支持的维度
+const textModel = computed(() => config.value?.embedding?.text?.model || '')
+const multimodalModel = computed(() => config.value?.embedding?.multimodal?.model || '')
+const modelForType = (kbType) => (kbType === 'multimodal' ? multimodalModel.value : textModel.value)
+const rowModel = (row) => row?.embedding_model || modelForType(row?.kb_type) || ''
+const detailModel = computed(() => (currentCollection.value ? rowModel(currentCollection.value) : ''))
 
-const availableDims = computed(() => MODEL_DIMS[colForm.value.embedding_model] || [1024])
-const dimTip = computed(() =>
-  colForm.value.embedding_model === 'text-embedding-v4'
-    ? '仅支持 1536 / 2048 维'
-    : '支持自定义维度：1024 / 768 / 512 / 256 / 128 / 64'
-)
+// 当前创建表单类型对应的 env 模型
+const envModel = computed(() => modelForType(colForm.value.kb_type))
+const availableDims = computed(() => {
+  const embedding = config.value?.embedding
+  const conf = colForm.value.kb_type === 'multimodal' ? embedding?.multimodal : embedding?.text
+  const dims = conf?.supported_dimensions
+  return (dims && dims.length) ? dims : [1024]
+})
+const dimTip = computed(() => `可选维度：${availableDims.value.join(' / ')}`)
 
-const onModelChange = (val) => {
-  const dims = MODEL_DIMS[val] || [1024]
-  colForm.value.dimension = dims[0]
+const applyEmbeddingDefaults = () => {
+  colForm.value.embedding_model = envModel.value
+  // 默认 1536；如果当前模型不支持，则退回第一个可用维度
+  colForm.value.dimension = availableDims.value.includes(1536)
+    ? 1536
+    : availableDims.value[0]
+  colForm.value.retrieval_config.image_vector_dim = colForm.value.dimension
 }
 
 const onKbTypeChange = (value) => {
   if (value === 'multimodal') colForm.value.image_mode = true
+  applyEmbeddingDefaults()
 }
 
 const createCollection = async () => {
   if (!colForm.value.collection) return ElMessage.warning('请填写知识库名称')
+  if (colForm.value.dimension == null || colForm.value.dimension <= 0) {
+    return ElMessage.warning('请选择有效的向量维度')
+  }
+  if (!availableDims.value.includes(colForm.value.dimension)) {
+    return ElMessage.warning('当前向量模型不支持该维度')
+  }
+  if (!envModel.value) {
+    return ElMessage.warning('未读取到后端向量模型配置，请刷新配置信息后重试')
+  }
   if (colForm.value.kb_type === 'multimodal') colForm.value.image_mode = true
   colCreateLoading.value = true
   try {
@@ -467,15 +463,20 @@ const createCollection = async () => {
         auto_inject: f.auto_inject || null,
       }))
 
+    // 标准库和多模态库统一使用 env 模型；多模态的 image_dense 与 dense 共用同一维度
+    const vectorDim = colForm.value.dimension
     const payload = {
       name: colForm.value.collection,
       display_name: colForm.value.collection,
       image_mode: colForm.value.image_mode,
       kb_type: colForm.value.kb_type,
-      embedding_model: colForm.value.embedding_model || 'text-embedding-v3',
-      vector_dim: colForm.value.dimension || 1024,
+      embedding_model: envModel.value,
+      vector_dim: vectorDim,
       metadata_fields: enabledFields,
-      retrieval_config: colForm.value.retrieval_config,
+      retrieval_config: {
+        ...colForm.value.retrieval_config,
+        image_vector_dim: vectorDim,
+      },
     }
     const { data } = await docApi.createCollection(payload)
     if (data.success) {
@@ -491,6 +492,7 @@ const createCollection = async () => {
 
 const resetColForm = () => {
   colForm.value = defaultColForm()
+  applyEmbeddingDefaults()
   PRESET_FIELDS.forEach(f => { f.enabled = false; f.fulltext = f.key === 'title'; f.index = false })
 }
 
@@ -499,7 +501,6 @@ const retrievalDialogVisible = ref(false)
 const retrievalTarget = ref(null)
 const retrievalSaving = ref(false)
 const defaultRetrievalForm = () => ({
-  kg_enabled: true,
   multi_doc_top_k: 20, multi_doc_group_size: 3, strict_group_size: false,
   single_doc_top_k: 20, llm_context_top_k: 10, memory_turns: 2,
   rerank_enabled: false,
@@ -511,7 +512,6 @@ const openRetrievalDialog = (row) => {
   retrievalTarget.value = row
   const rc = row.retrieval_config || {}
   retrievalForm.value = {
-    kg_enabled:           rc.kg_enabled           ?? true,
     multi_doc_top_k:       rc.multi_doc_top_k       ?? 20,
     multi_doc_group_size:  rc.multi_doc_group_size  ?? 3,
     strict_group_size:     rc.strict_group_size     ?? false,

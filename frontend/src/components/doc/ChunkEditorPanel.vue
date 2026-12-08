@@ -9,7 +9,6 @@
       <div style="display:flex;gap:8px">
         <el-button v-if="!props.readonly" size="small" @click="load" :loading="loading">刷新</el-button>
         <template v-if="!props.readonly">
-          <el-button size="small" type="warning" @click="cleanAll" :loading="cleaningAll">批量清洗</el-button>
           <el-button size="small" type="danger" plain @click="revertAll">全部还原</el-button>
           <el-button size="small" type="success" @click="upsert" :loading="upserting">确认上传向量库</el-button>
         </template>
@@ -123,10 +122,9 @@
         </template>
       </el-table-column>
 
-      <el-table-column v-if="!props.readonly" label="操作" width="180" align="center" fixed="right">
+      <el-table-column v-if="!props.readonly" label="操作" width="140" align="center" fixed="right">
         <template #default="{ row }">
           <el-button size="small" link type="success" @click="saveOne(row)" :disabled="!row._edited" :loading="row._saving">保存</el-button>
-          <el-button size="small" link type="primary" @click="cleanOne(row)" :loading="row._cleaning">清洗</el-button>
           <el-button size="small" link type="info" @click="revertOne(row)">还原</el-button>
         </template>
       </el-table-column>
@@ -179,7 +177,6 @@ const emit = defineEmits(['vectorized'])
 
 const chunks = ref([])
 const loading = ref(false)
-const cleaningAll = ref(false)
 const upserting = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(20)
@@ -325,7 +322,6 @@ const load = async () => {
       ...c,
       content: c.current_content,
       _edited: false,
-      _cleaning: false,
       _saving: false,
       _insertPos: null,   // Range 对象，记录光标位置
       _hoveredPh: null,   // 当前 hover 的占位符
@@ -536,22 +532,6 @@ const saveOne = async (row) => {
   } finally { row._saving = false }
 }
 
-const cleanOne = async (row) => {
-  row._cleaning = true
-  try {
-    const res = await docApi.cleanChunk(props.jobId, row.chunk_index)
-    row.content = res.data.data?.content || row.content
-    row._edited = false
-    if (props.imageMode) {
-      await nextTick()
-      renderEditor(editorRefs[row.chunk_id], row.content, row._imageUrlMap, null)
-    }
-    ElMessage.success('清洗完成')
-  } catch (e) {
-    ElMessage.error('清洗失败: ' + (e.response?.data?.detail || e.message))
-  } finally { row._cleaning = false }
-}
-
 const revertOne = async (row) => {
   try {
     await docApi.revertChunk(props.jobId, row.chunk_index)
@@ -565,22 +545,6 @@ const revertOne = async (row) => {
   } catch (e) {
     ElMessage.error('还原失败: ' + (e.response?.data?.detail || e.message))
   }
-}
-
-const cleanAll = async () => {
-  try {
-    await ElMessageBox.confirm(`批量清洗全部 ${chunks.value.length} 个切片？`, '确认', {
-      confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning'
-    })
-  } catch { return }
-  cleaningAll.value = true
-  try {
-    await docApi.cleanJobChunks(props.jobId)
-    ElMessage.success('批量清洗已提交')
-    await load()
-  } catch (e) {
-    ElMessage.error('批量清洗失败: ' + (e.response?.data?.detail || e.message))
-  } finally { cleaningAll.value = false }
 }
 
 const revertAll = async () => {

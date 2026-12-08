@@ -13,6 +13,19 @@ logger = logging.getLogger(__name__)
 _checkpointer = None
 _pool = None
 
+# 状态里包含自定义 dataclass/enum；显式注册，避免 JsonPlusSerializer 未来严格模式拒绝反序列化。
+_ALLOWED_MSGPACK_MODULES = [
+    ("agents.knowledge.state", "RAGConfig"),
+    ("agents.knowledge.state", "RetrievalStrategy"),
+    ("agents.knowledge.state", "PerformanceMetrics"),
+]
+
+
+def _create_serde():
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    return JsonPlusSerializer(allowed_msgpack_modules=_ALLOWED_MSGPACK_MODULES)
+
 
 async def init_checkpointer():
     """应用启动时调用，初始化 psycopg3 连接池 + AsyncPostgresSaver"""
@@ -28,7 +41,7 @@ async def init_checkpointer():
         ):
             from langgraph.checkpoint.memory import MemorySaver
 
-            _checkpointer = MemorySaver()
+            _checkpointer = MemorySaver(serde=_create_serde())
             logger.warning("Windows ProactorEventLoop 不支持 psycopg 异步连接，已使用 MemorySaver")
             return _checkpointer
 
@@ -50,7 +63,7 @@ async def init_checkpointer():
         )
         await _pool.open()
 
-        _checkpointer = AsyncPostgresSaver(_pool)
+        _checkpointer = AsyncPostgresSaver(_pool, serde=_create_serde())
         # setup() 是幂等的，已在 init_db 同步调用过，这里跳过
         logger.info("LangGraph AsyncPostgresSaver 初始化完成")
         return _checkpointer
@@ -59,7 +72,7 @@ async def init_checkpointer():
         logger.error(f"LangGraph checkpointer 初始化失败: {e}")
         # 降级为内存 checkpointer，不影响基本功能
         from langgraph.checkpoint.memory import MemorySaver
-        _checkpointer = MemorySaver()
+        _checkpointer = MemorySaver(serde=_create_serde())
         logger.warning("已降级为 MemorySaver（对话记忆不持久化）")
         return _checkpointer
 

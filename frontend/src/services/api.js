@@ -13,6 +13,11 @@ export const api = axios.create({
 // Request interceptor
 api.interceptors.request.use(
   (config) => {
+    // 上传文件时不指定 Content-Type，由浏览器自动带上 multipart 边界；
+    // 否则 axios 会按默认的 JSON 类型把 FormData 转成 JSON，导致文件丢失
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      delete config.headers['Content-Type']
+    }
     console.log('API Request:', config.method?.toUpperCase(), config.url, config.data)
     return config
   },
@@ -67,8 +72,6 @@ export const apiService = {
       session_id: payload.session_id ?? 'default',
       ...(payload.model && { model: payload.model }),
       ...(payload.collection != null && { collection: payload.collection }),
-      ...(payload.force_multi_doc != null && { force_multi_doc: payload.force_multi_doc }),
-      ...(payload.keyword_filter && { keyword_filter: payload.keyword_filter }),
       ...(payload.query_image && { query_image: payload.query_image }),
     }
     const res = await fetch(`${API_BASE}/knowledge/stream`, {

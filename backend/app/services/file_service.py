@@ -62,11 +62,6 @@ async def delete_file(file_id: str) -> str:
             except Exception as e:
                 logger.warning("Milvus 删除失败（继续）", extra={"job_id": job_id, "error": str(e)})
         try:
-            from app.services.kg_graph_sync_service import get_kg_graph_sync_service
-            await get_kg_graph_sync_service().delete_graph_by_job(job_id)
-        except Exception as e:
-            logger.warning("知识图谱删除失败（继续）", extra={"job_id": job_id, "error": str(e)})
-        try:
             oss_keys = get_chunk_image_repository().get_oss_keys_by_job(job_id)
             if oss_keys:
                 get_oss_service().delete_objects(oss_keys)

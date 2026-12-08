@@ -63,14 +63,14 @@
             </button>
           </div>
           <div class="collections-list">
-            <div v-for="col in collections.slice(0, 5)" :key="col.collection_name"
+            <div v-for="col in collections.slice(0, 5)" :key="col.name"
               class="col-row" @click="$emit('navigate', 'admin-collections')">
               <div class="col-icon">
                 <el-icon><data-analysis /></el-icon>
               </div>
               <div class="col-info">
-                <div class="col-name">{{ col.collection_name }}</div>
-                <div class="col-meta">{{ col.embedding_model || 'text-embedding-v3' }}</div>
+                <div class="col-name">{{ col.display_name || col.name }}</div>
+                <div class="col-meta">{{ col.embedding_model || modelForCollection(col) || '—' }}</div>
               </div>
               <div class="col-tags">
                 <span v-if="col.image_mode" class="mini-tag purple">图文</span>
@@ -142,6 +142,9 @@ const searchFocused = ref(false)
 const searching = ref(false)
 const aiAnswer = ref('')
 const collections = ref([])
+const textEmbeddingModel = ref('')
+const multimodalEmbeddingModel = ref('')
+const modelForCollection = (col) => (col?.kb_type === 'multimodal' ? multimodalEmbeddingModel.value : textEmbeddingModel.value)
 
 const stats = ref([
   { label: '知识库', value: '—', icon: 'DataAnalysis', color: 'rgba(79,142,247,0.6)' },
@@ -183,14 +186,19 @@ const handleSearch = async () => {
 
 onMounted(async () => {
   try {
-    const [colRes, healthRes] = await Promise.allSettled([
+    const [colRes, healthRes, configRes] = await Promise.allSettled([
       api.get('/admin/collections'),
       api.get('/health'),
+      api.get('/admin/config'),
     ])
     if (colRes.status === 'fulfilled') {
       collections.value = colRes.value.data?.data?.collections || []
       stats.value[0].value = collections.value.length
       statusItems.value[0].ok = true
+    }
+    if (configRes.status === 'fulfilled') {
+      textEmbeddingModel.value = configRes.value.data?.data?.embedding?.text?.model || ''
+      multimodalEmbeddingModel.value = configRes.value.data?.data?.embedding?.multimodal?.model || ''
     }
     if (healthRes.status === 'fulfilled') {
       const h = healthRes.value.data

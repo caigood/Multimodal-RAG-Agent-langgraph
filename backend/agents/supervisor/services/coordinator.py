@@ -129,7 +129,7 @@ def create_supervisor_tools(model):
     # ================================================================
     # Knowledge Agent 比较特殊：它不创建独立的 LangGraph 子图，
     # 而是直接复用已有的 knowledge_service（RAG 流水线）。
-    # 这样做的好处是可以复用成熟的 RAG 逻辑（混合检索、Rerank、图谱），
+    # 这样做的好处是可以复用成熟的 RAG 逻辑（混合检索、Rerank），
     # 缺点是与 Email/Search 的调用方式不一致。
     @tool(
         KNOWLEDGE_AGENT_INFO["name"],

@@ -102,7 +102,6 @@ def parse_pdf(
     file_name: str,
     chunk_size: int = 500,
     chunk_overlap: int = 50,
-    image_dpi: int = 150,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     解析 PDF，切片 content 中直接嵌入图片占位符。
@@ -142,6 +141,11 @@ def parse_pdf(
         for img_info in page.get_images(full=True):
             xref = img_info[0]
             try:
+                # /ImageMask true 是 PDF 的模板遮罩，不是独立图片。
+                # 单独提取只会得到黑/白轮廓，必须跳过。
+                if doc.xref_get_key(xref, "ImageMask")[1] == "true":
+                    logger.debug(f"[Parser] 跳过 ImageMask page={page_num} xref={xref}")
+                    continue
                 base_image = doc.extract_image(xref)
                 img_bytes = base_image["image"]
                 ext = base_image.get("ext", "png")

@@ -104,43 +104,6 @@ class ChunkRepository(BaseRepository):
         )
         return [self._normalize(r) for r in rows]
 
-    def get_by_ids_with_file_names(self, chunk_ids: List[str]) -> List[Dict[str, Any]]:
-        """批量查询切片并 JOIN 文件名（知识图谱组装上下文等）"""
-        if not chunk_ids:
-            return []
-        placeholders = ",".join(["%s"] * len(chunk_ids))
-        rows = self._execute_select(
-            f"""
-            SELECT kc.*, kf.file_name
-            FROM knowledge_chunk kc
-            JOIN knowledge_job kj ON kj.id = kc.job_id
-            LEFT JOIN knowledge_file kf ON kf.id = kj.file_id
-            WHERE kc.id IN ({placeholders})
-            """,
-            tuple(chunk_ids),
-        )
-        out = []
-        for r in rows:
-            base = self._normalize(r)
-            file_name = r.get("file_name") or ""
-            base["file_name"] = file_name
-            meta = base.get("metadata") or {}
-            if file_name and "file_name" not in meta:
-                meta = {**meta, "file_name": file_name}
-            base["metadata"] = meta
-            out.append(base)
-        return out
-
-    def list_all_job_ids(self) -> List[str]:
-        rows = self._execute_select("SELECT DISTINCT job_id FROM knowledge_chunk")
-        return [str(r["job_id"]) for r in rows if r.get("job_id")]
-
-    def has_chunks(self, job_id: str) -> bool:
-        rows = self._execute_select(
-            "SELECT COUNT(*) AS cnt FROM knowledge_chunk WHERE job_id = %s", (job_id,)
-        )
-        return int(rows[0]["cnt"]) > 0 if rows else False
-
     # ── 更新 ──────────────────────────────────────────────────────────────────
 
     def update_content_by_index(self, job_id: str, chunk_index: int, content: str, status: str = "edited"):
@@ -148,13 +111,6 @@ class ChunkRepository(BaseRepository):
         self._execute_sql(
             "UPDATE knowledge_chunk SET content = %s, is_modified = %s, updated_at = NOW() WHERE job_id = %s AND chunk_index = %s",
             (content, is_modified, job_id, chunk_index),
-        )
-
-    def update_content(self, chunk_id: str, content: str, status: str = "edited"):
-        is_modified = status != "original"
-        self._execute_sql(
-            "UPDATE knowledge_chunk SET content = %s, is_modified = %s, updated_at = NOW() WHERE id = %s",
-            (content, is_modified, chunk_id),
         )
 
     # ── 撤回（从 origin 表恢复）──────────────────────────────────────────────
@@ -171,17 +127,6 @@ class ChunkRepository(BaseRepository):
             (job_id, chunk_index),
         )
 
-    def revert_chunk(self, chunk_id: str):
-        self._execute_sql(
-            """
-            UPDATE knowledge_chunk c
-            SET content = o.content, is_modified = FALSE, updated_at = NOW()
-            FROM knowledge_chunk_origin o
-            WHERE c.id = o.chunk_id AND c.id = %s
-            """,
-            (chunk_id,),
-        )
-
     def revert_job(self, job_id: str):
         self._execute_sql(
             """
@@ -193,24 +138,11 @@ class ChunkRepository(BaseRepository):
             (job_id,),
         )
 
-    def revert_all(self):
-        self._execute_sql(
-            """
-            UPDATE knowledge_chunk c
-            SET content = o.content, is_modified = FALSE, updated_at = NOW()
-            FROM knowledge_chunk_origin o
-            WHERE c.id = o.chunk_id
-            """
-        )
-
     # ── 删除 ──────────────────────────────────────────────────────────────────
 
     def delete_by_job(self, job_id: str):
         # ON DELETE CASCADE 会自动删 origin 和 image
         self._execute_sql("DELETE FROM knowledge_chunk WHERE job_id = %s", (job_id,))
-
-    def delete_chunk(self, chunk_id: str):
-        self._execute_sql("DELETE FROM knowledge_chunk WHERE id = %s", (chunk_id,))
 
     # ── 序列化 ────────────────────────────────────────────────────────────────
 

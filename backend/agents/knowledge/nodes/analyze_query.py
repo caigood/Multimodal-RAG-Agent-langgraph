@@ -6,10 +6,9 @@ import logging
 import re
 from typing import Any, Dict, List
 
-from dashscope import Generation
-
 from ..state import KnowledgeAgentState
 from app.core.config import settings
+from app.core.llm import get_chat_model
 from app.core.prompts import KNOWLEDGE_QUERY_ANALYSIS_SYSTEM
 
 logger = logging.getLogger(__name__)
@@ -51,9 +50,7 @@ def _requires_llm(query: str, history: List[Any]) -> bool:
     return bool(_REFERENCE_PATTERN.search(query) or _ELLIPTICAL_PATTERN.fullmatch(query.strip()))
 
 
-def _local_query_type(query: str, force_multi_doc: Any) -> str:
-    if force_multi_doc is True:
-        return "multi_doc"
+def _local_query_type(query: str) -> str:
     if _MULTI_DOC_PATTERN.search(query):
         return "multi_doc"
     if _EXPLICIT_SINGLE_DOC_PATTERN.search(query):
@@ -89,7 +86,7 @@ def _extract_json_object(content: str) -> Dict[str, Any]:
     raise ValueError("模型输出中没有有效 JSON 对象")
 
 
-def _parse_analysis(content: str, original_query: str, force_multi_doc: Any) -> Dict[str, Any]:
+def _parse_analysis(content: str, original_query: str) -> Dict[str, Any]:
     data = _extract_json_object(content)
     expected = {"needs_rewrite", "standalone_query", "search_query", "query_type"}
     if set(data) != expected:
@@ -103,18 +100,16 @@ def _parse_analysis(content: str, original_query: str, force_multi_doc: Any) -> 
         data[field] = value.strip()
     if data["query_type"] not in {"single_doc", "multi_doc"}:
         raise ValueError("query_type 枚举值非法")
-    if force_multi_doc is True:
-        data["query_type"] = "multi_doc"
     data["needs_rewrite"] = data["standalone_query"] != original_query
     return data
 
 
-def _fallback(original_query: str, force_multi_doc: Any, warning: str) -> Dict[str, Any]:
+def _fallback(original_query: str, warning: str) -> Dict[str, Any]:
     return {
         "needs_rewrite": False,
         "standalone_query": original_query,
         "search_query": original_query,
-        "query_type": _local_query_type(original_query, force_multi_doc),
+        "query_type": _local_query_type(original_query),
         "all_warnings": [warning],
     }
 
@@ -122,11 +117,10 @@ def _fallback(original_query: str, force_multi_doc: Any, warning: str) -> Dict[s
 def analyze_query(state: KnowledgeAgentState) -> Dict[str, Any]:
     """Produce standalone/search queries and retrieval scope with at most one LLM call."""
     original_query = state["original_query"].strip()
-    force_multi_doc = state["config"].force_multi_doc
     history = _recent_history(state)
 
     if not _requires_llm(original_query, history):
-        query_type = _local_query_type(original_query, force_multi_doc)
+        query_type = _local_query_type(original_query)
         logger.info("[AnalyzeQuery] 本地快速通道: query_type=%s", query_type)
         return {
             "needs_rewrite": False,
@@ -139,16 +133,9 @@ def analyze_query(state: KnowledgeAgentState) -> Dict[str, Any]:
     messages.extend(_history_messages(history))
     messages.append({"role": "user", "content": f"当前问题：{original_query}"})
     try:
-        response = Generation.call(
-            api_key=settings.dashscope_api_key,
-            model=settings.llm_clean_model,
-            messages=messages,
-            result_format="message",
-        )
-        if response.status_code != 200:
-            raise RuntimeError(f"DashScope status {response.status_code}")
-        content = response.output.choices[0].message.get("content", "")
-        result = _parse_analysis(content, original_query, force_multi_doc)
+        response = get_chat_model(settings.llm_query_analysis_model).invoke(messages)
+        content = response.content if isinstance(response.content, str) else str(response.content or "")
+        result = _parse_analysis(content, original_query)
         logger.info(
             "[AnalyzeQuery] LLM 分析完成: rewrite=%s, query_type=%s",
             result["needs_rewrite"], result["query_type"],
@@ -156,4 +143,4 @@ def analyze_query(state: KnowledgeAgentState) -> Dict[str, Any]:
         return result
     except Exception as exc:
         logger.warning("[AnalyzeQuery] 分析失败，使用安全降级: %s", exc)
-        return _fallback(original_query, force_multi_doc, f"问题分析失败，已使用原始问题和本地范围判断: {exc}")
+        return _fallback(original_query, f"问题分析失败，已使用原始问题和本地范围判断: {exc}")

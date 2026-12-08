@@ -41,7 +41,7 @@ def single_doc_retrieve(state: KnowledgeAgentState) -> KnowledgeAgentState:
         # 从 RAGConfig 读检索参数
         rrf_k        = _cfg.rrf_k           if _cfg else 60
         top_k        = _cfg.single_doc_top_k if _cfg else 20
-        keyword_filter = _cfg.keyword_filter if _cfg else None
+        query_dimension = _cfg.vector_dim    if _cfg else None
 
         # 多模态知识库走专用检索节点
         if getattr(_cfg, "kb_type", "standard") == "multimodal":
@@ -61,8 +61,8 @@ def single_doc_retrieve(state: KnowledgeAgentState) -> KnowledgeAgentState:
                 query=query,
                 top_k=top_k,
                 collection=collection,
-                keyword_filter=keyword_filter,
                 rrf_k=rrf_k,
+                query_dimension=query_dimension,
             )
         elif retrieval_strategy == RetrievalStrategy.HYBRID:
             logger.info("[SingleDocRetrieve] 使用混合检索")
@@ -71,6 +71,7 @@ def single_doc_retrieve(state: KnowledgeAgentState) -> KnowledgeAgentState:
                 top_k=top_k,
                 collection=collection,
                 rrf_k=rrf_k,
+                query_dimension=query_dimension,
             )
         else:
             logger.warning(f"[SingleDocRetrieve] 未知策略 {retrieval_strategy}, 使用混合检索")
@@ -79,6 +80,7 @@ def single_doc_retrieve(state: KnowledgeAgentState) -> KnowledgeAgentState:
                 top_k=top_k,
                 collection=collection,
                 rrf_k=rrf_k,
+                query_dimension=query_dimension,
             )
         
         duration = (datetime.now() - start_time).total_seconds() * 1000
