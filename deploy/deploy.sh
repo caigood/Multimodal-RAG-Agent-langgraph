@@ -58,11 +58,19 @@ chown -R www-data:www-data "$WEB_ROOT"
 # 7. 启动/重启
 cd "$APP_DIR"
 docker compose up -d
+
+# 等待 PostgreSQL healthy，避免后端启动时连不上库
+for _ in $(seq 1 60); do
+  pg_health="$(docker inspect -f '{{.State.Health.Status}}' kb-postgres 2>/dev/null || true)"
+  [ "$pg_health" = "healthy" ] && break
+  sleep 2
+done
+
 systemctl restart "$SERVICE_NAME"
 nginx -t
 systemctl reload nginx
 
-sleep 3
+sleep 5
 echo
 echo "部署完成，健康检查："
 curl -fsS --max-time 10 http://127.0.0.1:8000/api/v1/health || true
