@@ -68,7 +68,13 @@ cd "$APP_DIR"
 # MinIO 镜像以非 root 用户 65532 运行，需要把数据目录属主改成它
 mkdir -p volumes/minio
 chown -R 65532:65532 volumes/minio
-docker compose up -d
+# 首次启动 Milvus 可能较久，依赖健康检查偶尔会让 compose 返回非零，
+# 这里重试一次，避免整个部署被误中断
+if ! docker compose up -d; then
+  echo "部分容器首次启动未就绪，30 秒后重试..."
+  sleep 30
+  docker compose up -d
+fi
 
 # 等待 PostgreSQL healthy，避免后端启动时连不上库
 for _ in $(seq 1 60); do
@@ -84,5 +90,13 @@ systemctl reload nginx
 sleep 5
 echo
 echo "部署完成，健康检查："
-curl -fsS --max-time 10 http://127.0.0.1:8000/api/v1/health || true
+if curl -fsS --max-time 10 http://127.0.0.1:8000/api/v1/health; then
+  echo
+  echo "后端正常，浏览器访问 http://<公网IP>/ 即可"
+else
+  echo
+  echo "后端健康检查失败，最近日志如下："
+  journalctl -u "$SERVICE_NAME" -n 80 --no-pager || true
+  exit 1
+fi
 echo
