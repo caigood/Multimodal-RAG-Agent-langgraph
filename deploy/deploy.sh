@@ -16,8 +16,16 @@ fi
 cd "$APP_DIR"
 
 # 1. 同步代码
+SELF_PATH="$(readlink -f "$0")"
+SELF_BEFORE="$(sha256sum "$SELF_PATH" | cut -d' ' -f1)"
 if [ -d .git ]; then
   git pull --ff-only
+fi
+# 如果本次拉取更新了部署脚本自身，重新执行新版本，避免继续跑旧逻辑
+SELF_AFTER="$(sha256sum "$SELF_PATH" | cut -d' ' -f1)"
+if [ "$SELF_BEFORE" != "$SELF_AFTER" ]; then
+  echo "部署脚本已更新，重新执行新版本..."
+  exec bash "$SELF_PATH" "$@"
 fi
 
 # 2. 首次安装 systemd 服务
