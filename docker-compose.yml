@@ -26,25 +26,21 @@ services:
 
   # ── Milvus 依赖：MinIO ─────────────────────────────────────────────────────
   milvus-minio:
-    image: quay.io/minio/minio:RELEASE.2024-05-28T17-19-04Z
+    # MinIO 已停止在 Docker Hub / Quay 发布镜像，这里使用 Chainguard 维护的公开镜像。
+    # 该镜像以非 root 用户 65532 运行，deploy/deploy.sh 会自动修正数据目录属主。
+    image: cgr.dev/chainguard/minio:latest
     container_name: milvus-minio
     restart: unless-stopped
-    env_file:
-      - backend/.env
     environment:
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      # Milvus 默认使用 minioadmin/minioadmin 访问，这里保持默认值
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
     ports:
       - "127.0.0.1:9010:9000"
       - "127.0.0.1:9011:9001"
     volumes:
       - ./volumes/minio:/minio_data
-    command: minio server /minio_data --console-address ":9001"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 20s
-      retries: 3
+    command: server /minio_data --console-address ":9001"
     networks:
       - kb-net
 
@@ -68,8 +64,10 @@ services:
     depends_on:
       milvus-etcd:
         condition: service_healthy
+      # Chainguard 镜像为 distroless，没有 curl，无法做 healthcheck；
+      # Milvus 启动时会重试连接 MinIO，因此只需等待容器启动。
       milvus-minio:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
       interval: 30s

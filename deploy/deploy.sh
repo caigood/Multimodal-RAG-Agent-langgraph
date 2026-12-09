@@ -57,6 +57,9 @@ chown -R www-data:www-data "$WEB_ROOT"
 
 # 7. 启动/重启
 cd "$APP_DIR"
+# MinIO 镜像以非 root 用户 65532 运行，需要把数据目录属主改成它
+mkdir -p volumes/minio
+chown -R 65532:65532 volumes/minio
 docker compose up -d
 
 # 等待 PostgreSQL healthy，避免后端启动时连不上库
