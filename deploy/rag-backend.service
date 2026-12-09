@@ -1,0 +1,16 @@
+[Unit]
+Description=RAG FastAPI backend
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/rag/backend
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/rag/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

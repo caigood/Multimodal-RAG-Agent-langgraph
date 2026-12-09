@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# 首次部署和日常更新都用这个脚本
+# 用法：sudo bash deploy/deploy.sh
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-/opt/rag}"
+VENV_DIR="${VENV_DIR:-/opt/rag/venv}"
+WEB_ROOT="${WEB_ROOT:-/var/www/rag}"
+SERVICE_NAME="rag-backend"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "请用 root 运行：sudo bash deploy/deploy.sh"
+  exit 1
+fi
+
+cd "$APP_DIR"
+
+# 1. 同步代码
+if [ -d .git ]; then
+  git pull --ff-only
+fi
+
+# 2. 首次安装 systemd 服务
+if [ ! -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
+  cp "deploy/rag-backend.service" "/etc/systemd/system/${SERVICE_NAME}.service"
+  systemctl daemon-reload
+  systemctl enable "$SERVICE_NAME"
+fi
+
+# 3. 首次安装 Nginx 配置
+if [ ! -f /etc/nginx/sites-available/rag ]; then
+  cp deploy/nginx-rag.conf /etc/nginx/sites-available/rag
+  ln -sf /etc/nginx/sites-available/rag /etc/nginx/sites-enabled/rag
+fi
+rm -f /etc/nginx/sites-enabled/default
+
+# 4. Python 依赖
+if [ ! -x "$VENV_DIR/bin/python" ]; then
+  python3 -m venv "$VENV_DIR"
+fi
+"$VENV_DIR/bin/pip" install --upgrade pip
+"$VENV_DIR/bin/pip" install -r backend/requirements.txt
+
+# 5. 前端构建
+cd "$APP_DIR/frontend"
+if ! npm ci; then
+  echo "npm ci 失败，改用 npm install"
+  npm install
+fi
+npm run build
+
+# 6. 发布静态文件
+mkdir -p "$WEB_ROOT"
+find "$WEB_ROOT" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+cp -a dist/. "$WEB_ROOT"/
+chown -R www-data:www-data "$WEB_ROOT"
+
+# 7. 启动/重启
+cd "$APP_DIR"
+docker compose up -d
+systemctl restart "$SERVICE_NAME"
+nginx -t
+systemctl reload nginx
+
+sleep 3
+echo
+echo "部署完成，健康检查："
+curl -fsS --max-time 10 http://127.0.0.1:8000/api/v1/health || true
+echo

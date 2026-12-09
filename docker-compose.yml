@@ -3,6 +3,7 @@ services:
   milvus-etcd:
     image: quay.io/coreos/etcd:v3.5.12
     container_name: milvus-etcd
+    restart: unless-stopped
     environment:
       ETCD_AUTO_COMPACTION_MODE: revision
       ETCD_AUTO_COMPACTION_RETENTION: "1000"
@@ -27,14 +28,15 @@ services:
   milvus-minio:
     image: minio/minio:RELEASE.2024-05-28T17-19-04Z
     container_name: milvus-minio
+    restart: unless-stopped
     env_file:
       - backend/.env
     environment:
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
     ports:
-      - "9010:9000"
-      - "9011:9001"
+      - "127.0.0.1:9010:9000"
+      - "127.0.0.1:9011:9001"
     volumes:
       - ./volumes/minio:/minio_data
     command: minio server /minio_data --console-address ":9001"
@@ -50,6 +52,7 @@ services:
   milvus:
     image: milvusdb/milvus:v2.6.13
     container_name: milvus-standalone
+    restart: unless-stopped
     command: ["milvus", "run", "standalone"]
     security_opt:
       - seccomp:unconfined
@@ -60,8 +63,8 @@ services:
     volumes:
       - ./volumes/milvus:/var/lib/milvus
     ports:
-      - "19530:19530"
-      - "9091:9091"
+      - "127.0.0.1:19530:19530"
+      - "127.0.0.1:9091:9091"
     depends_on:
       milvus-etcd:
         condition: service_healthy
@@ -80,6 +83,7 @@ services:
   postgres:
     image: postgres:16
     container_name: kb-postgres
+    restart: unless-stopped
     env_file:
       - backend/.env
     environment:
@@ -90,7 +94,7 @@ services:
     volumes:
       - ./volumes/postgres:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-kbuser} -d $${POSTGRES_DB:-knowledge_db}"]
       interval: 10s
@@ -103,8 +107,9 @@ services:
   attu:
     image: zilliz/attu:latest
     container_name: milvus-attu
+    restart: unless-stopped
     ports:
-      - "8080:3000"
+      - "127.0.0.1:8080:3000"
     environment:
       # 注意：这里的 HOST 要填写 milvus 的 container_name
       - MILVUS_URL=milvus-standalone:19530
