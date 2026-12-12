@@ -87,19 +87,6 @@ class ChunkImageRepository(BaseRepository):
         )
         return [r["oss_key"] for r in rows if r.get("oss_key")]
 
-    def get_oss_keys_by_file_id(self, file_id: str) -> List[str]:
-        """通过 file_id 关联 job → chunk 查图片 oss_key"""
-        rows = self._execute_select(
-            """
-            SELECT ci.oss_key FROM knowledge_chunk_image ci
-            JOIN knowledge_chunk c ON ci.chunk_id = c.id
-            JOIN knowledge_job j ON c.job_id = j.id
-            WHERE j.file_id = %s AND ci.oss_key IS NOT NULL AND ci.oss_key != ''
-            """,
-            (file_id,),
-        )
-        return [r["oss_key"] for r in rows if r.get("oss_key")]
-
     def delete(self, record_id: str):
         self._execute_sql("DELETE FROM knowledge_chunk_image WHERE id = %s", (record_id,))
 

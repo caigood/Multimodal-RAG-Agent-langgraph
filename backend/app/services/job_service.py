@@ -12,17 +12,6 @@ from app.db import get_job_repository, get_chunk_repository, get_file_repository
 logger = logging.getLogger(__name__)
 
 
-# ── 查询 ──────────────────────────────────────────────────────────────────────
-
-def list_jobs(kb_name: str, limit: int = 200) -> dict:
-    from app.db import get_kb_repository
-    kb = get_kb_repository().get_by_name(kb_name)
-    if not kb:
-        return {"jobs": [], "total": 0}
-    jobs = get_job_repository().list_by_kb(kb["id"], limit=limit)
-    return {"jobs": jobs, "total": len(jobs)}
-
-
 # ── 流水线 ────────────────────────────────────────────────────────────────────
 
 async def run_job_pipeline(

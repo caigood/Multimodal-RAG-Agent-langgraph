@@ -40,7 +40,6 @@
             <el-descriptions-item label="知识库问答">POST /api/v1/knowledge</el-descriptions-item>
             <el-descriptions-item label="文档上传">POST /api/v1/documents/upload</el-descriptions-item>
             <el-descriptions-item label="切片检索">POST /api/v1/documents/search</el-descriptions-item>
-            <el-descriptions-item label="任务列表">GET /api/v1/jobs</el-descriptions-item>
             <el-descriptions-item label="切片管理">GET/PUT /api/v1/chunks/job/:id</el-descriptions-item>
           </el-descriptions>
         </el-card>

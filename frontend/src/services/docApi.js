@@ -9,8 +9,6 @@ export const docApi = {
   getExcelColumns: (categoryFileId) => api.get('/documents/excel-columns', { params: { category_file_id: categoryFileId } }),
   startChunkingExcel: (categoryId, params = {}) => api.post(`/documents/start-chunking-excel/${categoryId}`, null, { params }),
 
-  listJobs: (kbName, limit = 200) => api.get('/jobs', { params: { kb_name: kbName, limit } }),
-
   getChunksByJob: (jobId) => api.get(`/chunks/job/${encodeURIComponent(jobId)}`),
   editChunk: (jobId, chunkIndex, content) => api.put(`/chunks/job/${encodeURIComponent(jobId)}/chunk/${chunkIndex}`, { content }),
   revertChunk: (jobId, chunkIndex) => api.post(`/chunks/job/${encodeURIComponent(jobId)}/chunk/${chunkIndex}/revert`),

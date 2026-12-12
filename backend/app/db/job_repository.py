@@ -37,20 +37,6 @@ class JobRepository(BaseRepository):
         )
         return [self._normalize(row) for row in rows]
 
-    def list_by_kb(self, kb_id: str, limit: int = 500) -> List[Dict[str, Any]]:
-        rows = self._execute_select(
-            """
-            SELECT j.*, f.file_name, f.oss_key, f.status AS file_status
-            FROM knowledge_job j
-            JOIN knowledge_file f ON j.file_id = f.id
-            WHERE j.kb_id = %s
-            ORDER BY j.created_at DESC
-            LIMIT %s
-            """,
-            (kb_id, limit),
-        )
-        return [self._normalize(r) for r in rows]
-
     def update_status(
         self,
         job_id: str,
@@ -101,7 +87,7 @@ class JobRepository(BaseRepository):
             "chunk_count": row.get("chunk_count"),
             "vectorized": bool(row.get("vectorized", False)),
             "error_msg": row.get("error_msg"),
-            # 来自 JOIN knowledge_file 的字段（list_by_kb 时有）
+            # 来自 JOIN knowledge_file 的字段（若查询包含该 JOIN）
             "file_name": row.get("file_name"),
             "oss_key": row.get("oss_key"),
             "created_at": str(row["created_at"]) if row.get("created_at") else None,
