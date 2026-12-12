@@ -143,10 +143,7 @@ def prepare_generation_context(state: KnowledgeAgentState, config=None) -> Dict[
 
     is_multimodal_kb = getattr(rag_config, "kb_type", "standard") == "multimodal"
     query_image_url = getattr(rag_config, "query_image_url", None)
-    if is_multimodal_kb:
-        if not settings.llm_vision_model:
-            raise RuntimeError("多模态知识库缺少生成模型：请在 backend/.env 中配置 LLM_VISION_MODEL")
-        model_name = settings.llm_vision_model
+    # 多模态知识库与普通问答共用前端选中的模型，不再单独覆盖 vision 模型。
 
     image_map: dict = {}
 

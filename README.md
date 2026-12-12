@@ -27,7 +27,7 @@
 - **每库独立检索配置** — top_k、group_size、Rerank、`memory_turns`、检索门控参数等保存在知识库记录中，由后端读取。
 - **SSE 问答接口** — 图执行期间发送保活注释；完整答案生成后通过 `meta` / `delta` / `done` 事件分片返回。注意：当前不是模型 token 级实时流。
 - **Supervisor 多智能体** — 统一入口按意图路由到 Knowledge / Email / Search；Email 走 SMTP，Search 走 Tavily。
-- **模型配置收敛** — 前端只展示 `.env` 中 `LLM_MODEL` 对应的一个模型；文本调用统一走阿里云 DashScope 的 OpenAI 兼容接口，多模态生成走 DashScope 原生接口。
+- **模型列表可配置** — `.env` 的 `LLM_MODELS` 决定前端模型下拉列表，`LLM_MODEL` 为默认模型；文本调用统一走阿里云 DashScope 的 OpenAI 兼容接口，多模态生成走 DashScope 原生接口。
 
 ---
 
@@ -80,17 +80,21 @@ npm run dev
 
 ### 文本模型
 
-前端模型选择器和 `GET /api/v1/models` 只暴露 `LLM_MODEL` 一个模型。
+前端模型选择器与 `GET /api/v1/models` 返回 `LLM_MODELS` 配置的模型列表，默认选中 `LLM_MODEL`。
 
 | 变量 | 是否必填 | 用途 |
 |------|----------|------|
-| `LLM_MODEL` | 是 | 前端唯一展示、后端默认使用的文本模型 |
+| `LLM_MODEL` | 是 | 默认模型；前端默认选中，不在 `LLM_MODELS` 中时自动并入列表 |
+| `LLM_MODELS` | 否 | 前端可选模型列表，逗号分隔；留空则只有 `LLM_MODEL` |
 | `LLM_CLEAN_MODEL` | 否 | 检索重试时的查询改写；缺省回退 `LLM_MODEL` |
 | `LLM_QUERY_ANALYSIS_MODEL` | 否 | 指代消解/问题分析；缺省回退 `LLM_CLEAN_MODEL`，再回退 `LLM_MODEL` |
-| `LLM_VISION_MODEL` | 多模态库必填 | 多模态知识库生成模型，需支持图片输入 |
 | `DASHSCOPE_COMPATIBLE_BASE_URL` | 否 | DashScope OpenAI 兼容接口地址，默认 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
 
-说明：`ChatOpenAI` 在这里只是客户端库，实际请求仍然发往阿里云 DashScope 的 compatible-mode，不是 OpenAI 官方平台。多模态生成仍使用 DashScope 原生 `MultiModalConversation`。
+说明：
+
+- `ChatOpenAI` 在这里只是客户端库，实际请求仍然发往阿里云 DashScope 的 compatible-mode，不是 OpenAI 官方平台。多模态生成仍使用 DashScope 原生 `MultiModalConversation`。
+- 多模态知识库不再单独配置视觉模型，与普通问答共用前端选中的模型。因此 `LLM_MODELS` 中的每个模型都必须支持图片输入；Supervisor 模式还会用于 function calling，请确认所选模型同时支持工具调用。
+- 修改 `LLM_MODEL` / `LLM_MODELS` 后需要重启后端（配置在进程启动时加载），前端刷新即可，无需重新构建。
 
 ### Embedding
 
@@ -199,7 +203,7 @@ graph TD
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/v1/health` | 健康检查 |
-| GET | `/api/v1/models` | 可用模型（只返回 `LLM_MODEL`） |
+| GET | `/api/v1/models` | 可用模型列表（来自 `LLM_MODELS`） |
 | POST | `/api/v1/knowledge/` | 知识库问答（非流式） |
 | POST | `/api/v1/knowledge/stream` | 知识库问答（SSE） |
 | POST | `/api/v1/chat/` | Supervisor 普通对话 |

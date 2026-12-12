@@ -4,17 +4,44 @@ Application Configuration
 """
 
 import os
+import re
 from dotenv import load_dotenv
 
 load_dotenv()
+
+_MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _parse_llm_models() -> list:
+    """解析 LLM_MODELS（逗号分隔，去空格/去空项/去重）；LLM_MODEL 自动并入列表。"""
+    models = []
+    for item in (os.getenv("LLM_MODELS", "") or "").split(","):
+        name = item.strip()
+        if name and name not in models:
+            models.append(name)
+
+    default = (os.getenv("LLM_MODEL", "") or "").strip()
+    if default and default not in models:
+        models.insert(0, default)
+    return models
+
+
+_LLM_MODELS = _parse_llm_models()
+# 默认模型优先取 LLM_MODEL；只配置 LLM_MODELS 时取列表第一个
+_DEFAULT_MODEL = (os.getenv("LLM_MODEL", "") or "").strip() or (
+    _LLM_MODELS[0] if _LLM_MODELS else ""
+)
 
 
 def _validate_env() -> None:
     """启动时校验必填配置"""
     missing = []
-    for key in ["DASHSCOPE_API_KEY", "LLM_MODEL", "EMBEDDING_MODEL", "MULTIMODAL_EMBEDDING_MODEL", "OSS_BUCKET", "PG_HOST", "PG_USER", "PG_PASSWORD", "MILVUS_HOST"]:
+    for key in ["DASHSCOPE_API_KEY", "EMBEDDING_MODEL", "MULTIMODAL_EMBEDDING_MODEL", "OSS_BUCKET", "PG_HOST", "PG_USER", "PG_PASSWORD", "MILVUS_HOST"]:
         if not os.getenv(key):
             missing.append(key)
+
+    if not _LLM_MODELS:
+        missing.append("LLM_MODEL 或 LLM_MODELS")
 
     if not os.getenv("OSS_ACCESS_KEY_ID") and not os.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID"):
         missing.append("OSS_ACCESS_KEY_ID 或 ALIBABA_CLOUD_ACCESS_KEY_ID")
@@ -26,20 +53,25 @@ def _validate_env() -> None:
             f"缺少必要的环境变量，请检查 .env 文件: {', '.join(missing)}"
         )
 
+    invalid = [name for name in _LLM_MODELS if not _MODEL_NAME_PATTERN.match(name)]
+    if invalid:
+        raise EnvironmentError(
+            "LLM_MODEL / LLM_MODELS 中存在非法模型名（仅允许字母、数字、点、下划线、短横线）: "
+            + ", ".join(invalid)
+        )
+
 
 class Settings:
     # ── LLM ──────────────────────────────────────────────────────────────────
     dashscope_api_key: str = os.getenv("DASHSCOPE_API_KEY", "")
-    # 前端只展示这一个模型；所有文本调用统一走 DashScope OpenAI 兼容接口
-    default_model: str = os.getenv("LLM_MODEL", "").strip()
+    # 前端模型选择器与后端白名单共用 LLM_MODEL / LLM_MODELS
+    default_model: str = _DEFAULT_MODEL
     llm_clean_model: str = (
         os.getenv("LLM_CLEAN_MODEL", "").strip() or default_model
     )
     llm_query_analysis_model: str = (
         os.getenv("LLM_QUERY_ANALYSIS_MODEL", "").strip() or llm_clean_model
     )
-    # 多模态知识库的生成模型（需支持图片输入）；必须通过 LLM_VISION_MODEL 配置，无默认值
-    llm_vision_model: str = os.getenv("LLM_VISION_MODEL", "").strip()
     temperature: float = 0.0
     max_tokens: int = 2000
     timeout: int = 60
@@ -130,14 +162,15 @@ def get_kb_embedding_model(kb_type: str = "standard") -> str:
     return settings.multimodal_embedding_model if kb_type == "multimodal" else settings.embedding_model
 
 
-# 只暴露环境变量 LLM_MODEL 配置的模型，前端模型选择器与后端校验共用这一份数据。
+# 前端模型选择器与后端校验共用 LLM_MODEL / LLM_MODELS 的解析结果。
 SUPPORTED_MODELS = {
-    settings.default_model: {
-        "name": settings.default_model,
-        "description": "环境变量 LLM_MODEL 配置的模型",
+    name: {
+        "name": name,
+        "description": "环境变量 LLM_MODEL / LLM_MODELS 配置的模型",
         "provider": "dashscope",
         "max_tokens": 32000,
-    },
+    }
+    for name in _LLM_MODELS
 }
 
 
