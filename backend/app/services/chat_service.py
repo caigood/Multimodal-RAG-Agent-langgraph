@@ -4,11 +4,10 @@ Chat 业务逻辑（Supervisor Agent 调用封装）
 """
 import uuid
 import logging
-from typing import Optional
 
 from langchain_core.messages import HumanMessage
 
-from app.core.config import settings, SUPPORTED_MODELS
+from app.core.config import SUPPORTED_MODELS
 from app.core.exceptions import ValidationError, ExternalServiceError
 
 logger = logging.getLogger(__name__)

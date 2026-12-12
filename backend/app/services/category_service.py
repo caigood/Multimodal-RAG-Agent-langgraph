@@ -5,7 +5,7 @@
 import logging
 from typing import Optional
 
-from app.core.exceptions import NotFoundError, ValidationError, ExternalServiceError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.db import get_category_repository, get_category_file_repository
 from app.services.oss_service import get_oss_service
 

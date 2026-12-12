@@ -3,7 +3,6 @@
 对话会话业务逻辑
 """
 import logging
-from typing import Optional
 
 from app.core.exceptions import NotFoundError
 from app.db import get_conversation_repository

@@ -10,7 +10,7 @@ import logging
 from contextlib import suppress
 from typing import Optional, AsyncIterator, Dict, Any
 
-from app.core.config import SUPPORTED_MODELS, settings, get_kb_embedding_model
+from app.core.config import SUPPORTED_MODELS, get_kb_embedding_model
 from app.core.exceptions import ValidationError, ExternalServiceError
 
 logger = logging.getLogger(__name__)

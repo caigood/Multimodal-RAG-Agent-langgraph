@@ -6,7 +6,6 @@ Rerank 服务
 """
 import logging
 import time
-from typing import List
 
 import dashscope
 

@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """对话会话 API"""
-from typing import Optional
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel

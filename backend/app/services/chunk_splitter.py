@@ -5,7 +5,7 @@
 """
 import io
 import re
-from typing import List, Tuple
+from typing import List
 
 # 句子结束符（用于 overlap 从句子边界开始）
 _SENTENCE_END = re.compile(r'[。！？.!?]')

@@ -6,7 +6,6 @@ LangGraph AsyncPostgresSaver 单例
 import asyncio
 import logging
 import os
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
