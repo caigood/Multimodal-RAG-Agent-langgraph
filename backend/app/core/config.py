@@ -112,8 +112,6 @@ class Settings:
     oss_bucket: str = os.getenv("OSS_BUCKET", "")
 
     # ── API Server ────────────────────────────────────────────────────────────
-    api_host: str = os.getenv("API_HOST", "0.0.0.0")
-    api_port: int = int(os.getenv("API_PORT", "8000"))
     api_reload: bool = os.getenv("API_RELOAD", "false").lower() == "true"
     api_title: str = "Knowledge Agent API"
     api_version: str = "1.0.0"

@@ -4,12 +4,13 @@ Search Service
 Web search and information retrieval tools (Tavily)
 """
 
-import os
 import requests
 from langchain_core.tools import tool
 
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
-TAVILY_API_URL = os.getenv("TAVILY_API_URL", "https://api.tavily.com/search")
+from app.core.config import settings
+
+TAVILY_API_KEY = settings.tavily_api_key
+TAVILY_API_URL = settings.tavily_api_url
 
 
 def _call_tavily(query: str, max_results: int = 5) -> dict:
