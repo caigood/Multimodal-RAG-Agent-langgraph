@@ -90,7 +90,6 @@
         <el-dialog v-model="retrievalDialogVisible" :title="`检索配置 — ${retrievalTarget?.name}`" width="520px" destroy-on-close>
           <el-form :model="retrievalForm" label-width="160px">
 
-            <el-divider content-position="left">混合检索</el-divider>
             <el-divider content-position="left">检索数量</el-divider>
             <el-form-item label="多文档：文档数">
               <el-input-number v-model="retrievalForm.multi_doc_top_k" :min="1" :max="500" style="width:120px" />
