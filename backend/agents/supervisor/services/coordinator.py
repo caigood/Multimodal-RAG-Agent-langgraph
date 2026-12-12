@@ -13,7 +13,9 @@ Supervisor 协调器服务
 
 from langchain_core.tools import tool
 from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 import asyncio
+import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -102,7 +104,42 @@ def _run_async_from_tool(coro):
         return executor.submit(lambda: asyncio.run(coro)).result()
 
 
-def create_supervisor_tools(model):
+def _resolve_model_name(config: RunnableConfig = None) -> str:
+    """读取当前请求选中的模型；未传入时回退 .env 配置的默认模型。"""
+    try:
+        model_name = (config or {}).get("configurable", {}).get("model")
+    except AttributeError:
+        model_name = None
+    return model_name or settings.default_model
+
+
+_SPECIALIZED_AGENT_CACHE = {}
+_SPECIALIZED_AGENT_LOCK = threading.Lock()
+
+
+def _get_specialized_agent(kind: str, model_name: str):
+    """按模型名懒加载 Email / Search 子图并缓存，让子智能体也跟随前端选择。"""
+    key = f"{kind}:{model_name}"
+    agent = _SPECIALIZED_AGENT_CACHE.get(key)
+    if agent is not None:
+        return agent
+
+    with _SPECIALIZED_AGENT_LOCK:
+        agent = _SPECIALIZED_AGENT_CACHE.get(key)
+        if agent is None:
+            from app.core.llm import get_chat_model
+
+            model = get_chat_model(model_name)
+            agent = (
+                create_email_agent(model)
+                if kind == "email"
+                else create_search_agent(model)
+            )
+            _SPECIALIZED_AGENT_CACHE[key] = agent
+    return agent
+
+
+def create_supervisor_tools():
     """
     创建 Supervisor 可调用的子智能体工具列表。
 
@@ -110,10 +147,9 @@ def create_supervisor_tools(model):
     LangChain @tool，使 Supervisor LLM 能通过 Function Calling
     自主选择调用哪个子智能体。
 
-    参数
-    ----
-    model : ChatOpenAI
-        默认 LLM 模型实例，传给需要它的子智能体（Email/Search）
+    每个工具都从运行时 config 读取前端选中的模型，确保子智能体
+    与 Supervisor 顶层使用同一模型；Email / Search 子图按模型名
+    懒加载并缓存。
 
     返回
     ----
@@ -135,7 +171,11 @@ def create_supervisor_tools(model):
         KNOWLEDGE_AGENT_INFO["name"],
         description=KNOWLEDGE_AGENT_INFO["description"]
     )
-    def call_knowledge_agent(query: str, collection: str = "") -> str:
+    def call_knowledge_agent(
+        query: str,
+        collection: str = "",
+        config: RunnableConfig = None,
+    ) -> str:
         """
         调用知识库智能体，基于本地文档和知识库回答问题。
 
@@ -158,7 +198,7 @@ def create_supervisor_tools(model):
         # 执行 RAG 问答（内部走完整的 Knowledge Agent 流水线）
         result = _run_async_from_tool(invoke_knowledge_qa(
             query=query,
-            model_name=settings.default_model,
+            model_name=_resolve_model_name(config),
             session_id=f"supervisor_knowledge_{uuid.uuid4().hex}",
             collection=collection or None,
         ))
@@ -188,13 +228,11 @@ def create_supervisor_tools(model):
     # Email Agent 有独立的 LangGraph 子图，内部绑定了 send_email 等工具。
     # Supervisor 通过 invoke 子图来触发邮件操作，
     # Email Agent 内部的 LLM 再通过 Function Calling 决定调用哪个邮件工具。
-    email_agent = create_email_agent(model)
-
     @tool(
         EMAIL_AGENT_INFO["name"],
         description=EMAIL_AGENT_INFO["description"]
     )
-    def call_email_agent(query: str) -> str:
+    def call_email_agent(query: str, config: RunnableConfig = None) -> str:
         """
         调用邮件智能体处理邮件相关任务。
 
@@ -213,6 +251,8 @@ def create_supervisor_tools(model):
         str : 邮件操作的结果描述
         """
         print(f"\n[Supervisor] 委派给 Email Agent: {query}")
+
+        email_agent = _get_specialized_agent("email", _resolve_model_name(config))
 
         # invoke 子图：将用户请求作为 HumanMessage 传入 Email Agent
         result = email_agent.invoke({
@@ -233,13 +273,11 @@ def create_supervisor_tools(model):
     # Search Agent 有独立的 LangGraph 子图，内部绑定了 search_web 工具。
     # Supervisor 通过 invoke 子图来触发搜索，
     # Search Agent 内部的 LLM 再通过 Function Calling 决定调用搜索工具。
-    search_agent = create_search_agent(model)
-
     @tool(
         SEARCH_AGENT_INFO["name"],
         description=SEARCH_AGENT_INFO["description"]
     )
-    def call_search_agent(query: str) -> str:
+    def call_search_agent(query: str, config: RunnableConfig = None) -> str:
         """
         调用搜索智能体处理联网搜索和信息检索任务。
 
@@ -258,6 +296,8 @@ def create_supervisor_tools(model):
         str : 搜索结果摘要
         """
         print(f"\n[Supervisor] 委派给 Search Agent: {query}")
+
+        search_agent = _get_specialized_agent("search", _resolve_model_name(config))
 
         # invoke 子图：将用户请求作为 HumanMessage 传入 Search Agent
         result = search_agent.invoke({
